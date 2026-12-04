@@ -249,3 +249,16 @@ fn watcher_sees_subfolder_edits_and_folder_renames() {
     let moved = index.list_notes().unwrap().into_iter().find(|note| note.title == "Moved").unwrap();
     assert_eq!(moved.folder, "New");
 }
+
+#[test]
+fn relocate_moves_straight_to_the_final_name() {
+    let root = tempdir().unwrap();
+    let vault = Vault::new(root.path());
+    vault.create_in("From", "Old", "body").unwrap();
+    // An entry at the old name in the destination must not block the operation.
+    fs::create_dir_all(root.path().join("To/Old.md")).unwrap();
+    assert_eq!(vault.relocate("Old", Some("To"), "New").unwrap(), "New");
+    assert_eq!(fs::read_to_string(root.path().join("To/New.md")).unwrap(), "body");
+    assert!(!root.path().join("From/Old.md").exists());
+    assert!(root.path().join("To/Old.md").is_dir());
+}

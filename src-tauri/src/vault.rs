@@ -404,8 +404,8 @@ impl Vault {
         Err(Error::AlreadyExists(title.to_owned()))
     }
 
-    /// Moves and/or renames a note, checking both destination paths before
-    /// changing the filesystem. A title change also updates incoming links.
+    /// Moves and/or renames a note in one filesystem rename, checking the final
+    /// destination before changing anything. A title change also updates incoming links.
     pub fn relocate(&self, old: &str, folder: Option<&str>, new: &str) -> Result<String, Error> {
         let new = validate_title(new)?;
         let dest = folder.map(|folder| {
@@ -423,17 +423,13 @@ impl Vault {
     }
 
     fn relocate_file(&self, file: NoteFile, folder: Option<&str>, new: &str) -> Result<(), Error> {
-        let moved = match folder {
-            Some(folder) => Path::new(folder).join(file_name(&file.title)),
-            None => file.path.clone(),
+        let renamed = match folder {
+            Some(folder) => Path::new(folder).join(file_name(new)),
+            None => file.path.with_file_name(file_name(new)),
         };
-        let renamed = moved.with_file_name(file_name(new));
         self.check_destination(&file, &renamed, new)?;
-        if moved != renamed {
-            self.check_destination(&file, &moved, &file.title)?;
-        }
         if file.title == new {
-            return if moved == file.path { Ok(()) } else { self.move_file(&file.path, &moved) };
+            return if renamed == file.path { Ok(()) } else { self.move_file(&file.path, &renamed) };
         }
 
         let notes = self.list()?;
@@ -454,10 +450,7 @@ impl Vault {
                 rewrites.push((title, rel, rewritten));
             }
         }
-        if moved != file.path {
-            self.move_file(&file.path, &moved)?;
-        }
-        fs::rename(self.absolute(&moved), self.absolute(&renamed))?;
+        self.move_file(&file.path, &renamed)?;
         for (title, rel, content) in rewrites {
             self.write_file(title, rel, &content)?;
         }
