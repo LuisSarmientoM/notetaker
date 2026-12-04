@@ -30,6 +30,7 @@ The user's notes are Markdown files managed by the `notes` CLI. Use only this CL
 - Start from a template with `notes create "<title>" --template "<name>"`; templates are notes in `Plantillas/` (stdin is optional and is appended after the template). Templates are excluded from search, tags and tasks.
 - Daily note: `notes daily` prints today's title (`dd-mm-yyyy`, in `Diario/<year>/<month>/`) without creating it; `notes daily append` appends stdin, creating the note from `Plantillas/Diario` when missing.
 - Write tasks as `- [ ] text`. `notes tasks "<query>"` lists pending tasks as `<title>\t<line>\t[ ]\t<text>` (add the word `hechas` to include done ones; same `t:`/`f:`/`s:` filters as search; other words filter the task text). `notes done "<title>" <line>` checks the task on that file line (the line number printed by `tasks`, counted like `notes read`).
+- `notes delete "<title>"` moves a note to the trash (`.papelera/<YYYY-MM>/<path>`); trashed notes leave search, tags, tasks and backlinks, and the trash is emptied of earlier months automatically. Only delete when the user asks.
 - Link related notes with `[[Title]]` and add tags inline as `#tag`.
 - Write concise Markdown: what happened, why it matters, and any command or path needed to reuse it.
 

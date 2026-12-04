@@ -119,11 +119,12 @@ Backend → frontend event: `vault-changed` with payload `{changed: [title], rem
 ## 7. UI
 
 - **First launch:** if no vault is configured, show a screen with a "Choose folder" button.
-- **Layout:** sidebar (search, note list, tags) + main panel (editor or preview). Backlinks below the main panel.
+- **Layout:** sidebar (actions menu, recent notes, folder tree, tags) + main panel (live-preview or source editor). Backlinks below the main panel.
 - **Visual references** (guidance, not a spec): `docs/ui-references/idea-1.png`, `docs/ui-references/idea-2.png`. Elements taken from them:
-  - Sidebar, top to bottom: app name with a `+` (new note) button on the right; search field with a magnifier icon and placeholder "Buscar notas"; "Todas las notas" section with the note list (active note highlighted with `--bg-active`); "Etiquetas" section with the tag list. Section headings use `--text-muted`.
+  - Sidebar, top to bottom: app name with a kebab (⋮ "Acciones") menu on the right holding Buscar, Tareas, Nueva nota, Nota de hoy, the templates in `Plantillas/` (click edits one) and "Nueva plantilla"; "Recientes" with the five latest edited notes; "Carpetas" with the folder tree (folders collapsed by default, with icons and recursive counts; `Plantillas/` hidden); "Etiquetas" with the tag list. The collapse toggle (« / ») sits at the top-left of the main panel; a `?` button at the bottom-left opens the shortcuts help. Section headings use `--text-muted`.
+  - Right-click replaces the webview menu (text fields keep the native one): in the editor, cut/copy/paste and formatting toggles (bold, italic, strikethrough, code, H1-H3, list, task, `[[link]]`); on a note, open, rename, move, new note here and delete; on a folder, new note here. Delete asks for confirmation and moves the note to `.papelera/<YYYY-MM>/`, which is emptied of earlier months when the app or CLI starts.
   - The sidebar background (`--bg-sidebar`) is slightly lighter than the main panel (`--bg`), separated by a 1 px `--border` line.
-  - Main panel has no toolbar: only the save status ("Guardado", `--text-muted`) and the editor-mode control ("En vivo" / "Fuente" / "Lectura", live preview by default) in the top-right corner.
+  - Main panel has no toolbar: only the save status ("Guardado", `--text-muted`) and a "Fuente" toggle (live preview by default; pressed shows the raw Markdown) in the top-right corner.
   - The note title is a large sans-serif heading at the top of a centered content column (max width ~720 px); it is the editable title used for rename.
   - The editor body uses a monospace font. CodeMirror decorates `[[links]]` with `--link` (and `--link-broken` when the target does not exist) and `#tags` with `--text-muted`, so the raw Markdown already reads like the preview.
   - Backlinks sit right under the note content as a collapsible line, "▸ N referencias a esta nota" (singular for 1), collapsed by default; expanding it lists the linking notes.
@@ -133,7 +134,7 @@ Backend → frontend event: `vault-changed` with payload `{changed: [title], rem
   |---|---|
   | `Cmd/Ctrl+N` | New note |
   | `Cmd/Ctrl+K` | Focus search |
-  | `Cmd/Ctrl+E` | Toggle raw source / last mode (live preview or read-only) |
+  | `Cmd/Ctrl+E` | Toggle live preview / raw source |
   | `Cmd/Ctrl+B` | Show / hide sidebar |
   | `Cmd/Ctrl+D` | Daily note (from `Plantillas/Diario` when present) |
   | `Cmd/Ctrl+T` | Tasks panel |
