@@ -15,15 +15,19 @@ Plan source: Engram observation #6738 (`notetaker/plan-next-features`). User dec
 
 ## Tasks
 
-- [ ] T1 — S1, S2, S3 — inline — backend: template.rs (pure substitution), create from template (app + CLI `--template`), daily uses `Plantillas/Diario.md`, CLI `notes daily` / `daily append`, Plantillas excluded from search/tags
-- [ ] T2 — S1 — inline — UI: template picker in new-note form
-- [ ] T3 — S4, S5 — inline — backend: tasks table, query with filters, toggle with line check, CLI `tasks`/`done` (test-first; Risk item 1, independent verify)
-- [ ] T4 — S4 — inline — UI: tasks panel (Cmd+T), toggle, open at line
+- [x] T1 — S1, S2, S3 — inline — backend: template.rs (pure substitution), create from template (app + CLI `--template`), daily uses `Plantillas/Diario.md`, CLI `notes daily` / `daily append`, Plantillas excluded from search/tags — commit 9934ce4
+- [x] T2 — S1 — inline — UI: template picker in new-note form — commit 5d0d4c7 (GUI check pending)
+- [x] T3 — S4, S5 — inline — backend: tasks table, query with filters, toggle with line check, CLI `tasks`/`done` (test-first; Risk item 1, independent verify) — commits 4c44db8, 3198da8
+- [x] T4 — S4 — writer — UI: tasks panel (Cmd+T), toggle, open at line — commit 289aef7 (GUI check pending)
 - [ ] T5 — S6 — inline — UI: live preview decorations, Cmd+E raw toggle, fallback setting
-- [ ] T6 — S7 — inline — UI: shortcuts help button + Cmd+?
+- [x] T6 — S7 — writer — UI: shortcuts help button + Cmd+? — commit 289aef7 (GUI check pending)
 - [ ] T7 — all — inline — skill/docs update, full checks, verification
 
 ## Log
 
 - L1 (user, 2026-12-04): "Inmplementemos engram #6738"
 - L2 (user decisions): Plantillas → "Sí, excluirla (recomendado)"; tasks shortcut → "Cmd+T"; live preview → "Activada por defecto"; scope → "Las 3 en orden y adicional agrega un botón abajo a la izquierda y que se abra con cmd + ? para listar todos los shortcuts"
+- L3: Design choices (agent-owned): `{{date}}` renders `dd-mm-yyyy` like daily titles, `{{time}}` `HH:MM`, `{{yesterday}}` links the latest daily note before today; `notes daily` prints the title without creating the note; `create --template` makes stdin optional. Task `line` is the file line (as `notes read` prints); the app also gets `body_line`. Query word `hechas` includes completed tasks. Toggling stamps `updated`/`updated_by` like any edit. Index schema 5→6; found and fixed a pre-existing bug where SCHEMA hard-coded `user_version = 4`, so a version bump would rebuild the index on every open (pinned by tests/tasks.rs reopening test).
+- L4: T1 9934ce4, T2 5d0d4c7, T3 4c44db8. Rust suite green (new: templates 7, cli_templates 8, tasks 10, cli_tasks 4), clippy clean, svelte-check 0/0.
+- L5: Independent verify of T3: S3 met, S5 met, S4 unmet — a task line whose trailing whitespace changed after indexing was still toggled instead of failing with "la nota cambió" (text was trimmed). Fixed in 3198da8: task text is now the exact rest of the line after one separator; regression test added. Not verified: migration from a real pre-existing schema-4/5 index (only synthetic version bumps were probed).
+- L6: Context backstop reached; T4+T6 delegated to one worker (disjoint from src-tauri). Worker used `npm test -- --no-cache` and a temp `--outDir` build to keep outputs out of the tree. svelte-check 0/0, vitest 100 passed (parent re-ran). Commit 289aef7. Slice note: branch is past the ~400-line review slice; T1-T4/T6 are separate commits (9934ce4, 5d0d4c7, 4c44db8, 3198da8, 289aef7) so they can be reviewed or split into chained PRs when publishing.
