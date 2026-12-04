@@ -199,10 +199,16 @@
     activeNote.set({ title: doc.title, folder: doc.folder, meta: doc.meta, content: doc.body, savedContent: doc.body })
   }
 
-  function selectNote(title: string, createMissing = false) {
-    if (activeTitle && titleKey(activeTitle) === titleKey(title)) return
+  function selectNote(target: string | (() => Promise<string>), createMissing = false) {
+    if (typeof target === 'string' && activeTitle && titleKey(activeTitle) === titleKey(target)) return
     return runAction(async () => {
       await flushSave()
+      let title = typeof target === 'string' ? target : await target()
+      if (typeof target !== 'string') {
+        // The command returns only a title, regardless of whether it created the note.
+        refresh()
+        if (activeTitle && titleKey(activeTitle) === titleKey(title)) return
+      }
       if (createMissing) {
         // Use a fresh list: a note may have been created since the last refresh.
         const list = await api.listNotes()
@@ -216,6 +222,10 @@
       setActive(await api.readNote(title))
       creating = false
     })
+  }
+
+  function openDaily() {
+    return selectNote(api.openDaily)
   }
 
   async function startNew(folder?: string) {
@@ -315,13 +325,14 @@
   function shortcuts(event: KeyboardEvent) {
     if (vault === null || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
     const key = event.key.toLowerCase()
-    if (key !== 'n' && key !== 'k' && key !== 'e' && key !== 'b') return
+    if (key !== 'n' && key !== 'k' && key !== 'e' && key !== 'b' && key !== 'd') return
     event.preventDefault()
     event.stopPropagation()
     if (searchQuery !== null) return
     if (key === 'n') void startNew()
     else if (key === 'b') void setSidebarCollapsed(!sidebarCollapsed)
     else if (key === 'k') openSearch()
+    else if (key === 'd') void openDaily()
     else if (activeTitle && !busy) preview = !preview
   }
 </script>
@@ -344,7 +355,7 @@
 {:else}
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
     <Sidebar items={$notes} tags={$tags} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
-      onNew={startNew} onSelect={selectNote} onSearch={openSearch} onTag={searchTag} onCollapse={() => setSidebarCollapsed(true)} />
+      onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch} onTag={searchTag} onCollapse={() => setSidebarCollapsed(true)} />
     <main class="reading-pane">
       {#if $activeNote || sidebarCollapsed}
         <div class="note-controls">
@@ -380,9 +391,11 @@
             </form>
             {#if metaLine}<p class="note-meta">{metaLine}</p>{/if}
             {#if preview}
-              <Preview content={$activeNote.content} titles={knownTitles} onNote={(title) => selectNote(title, true)} onTag={searchTag} onError={showError} />
+              <Preview content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
+                onNote={(title) => selectNote(title, true)} onTag={searchTag} onError={showError} />
             {:else}
-              <Editor content={$activeNote.content} titles={knownTitles} locked={busy} onEdit={changeContent} />
+              <Editor content={$activeNote.content} titles={knownTitles} noteFolder={$activeNote.folder} locked={busy}
+                onEdit={changeContent} onError={showError} />
             {/if}
             <Backlinks titles={references} onSelect={selectNote} />
           {/key}

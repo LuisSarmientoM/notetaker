@@ -71,10 +71,20 @@ md.core.ruler.after('inline', 'flatten_note_marks_in_links', (state) => {
   flatten(state.tokens)
 })
 
-export function renderMarkdown(source: string, titles: ReadonlySet<string>) {
-  return DOMPurify.sanitize(md.render(source, { titles }), {
+export function renderMarkdown(source: string, titles: ReadonlySet<string>, imageUrl: (src: string) => string | null) {
+  const safe = DOMPurify.sanitize(md.render(source, { titles }), {
     USE_PROFILES: { html: true },
     ALLOW_DATA_ATTR: false,
     ADD_ATTR: ['data-note-title', 'data-note-tag'],
+    RETURN_DOM_FRAGMENT: true,
   })
+  if (!safe) return ''
+  // Add only app-generated image URLs after sanitizing; the URI allowlist stays unchanged.
+  for (const image of safe.querySelectorAll('img[src]')) {
+    const url = imageUrl(image.getAttribute('src') ?? '')
+    if (url !== null) image.setAttribute('src', url)
+  }
+  const template = document.createElement('template')
+  template.content.append(safe)
+  return template.innerHTML
 }

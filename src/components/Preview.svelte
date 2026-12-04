@@ -1,17 +1,24 @@
 <script lang="ts">
   import { on } from 'svelte/events'
+  import { convertFileSrc } from '@tauri-apps/api/core'
+  import { resolveImageSrc } from '../lib/attachments'
   import { openUrl } from '@tauri-apps/plugin-opener'
   import { renderMarkdown } from '../lib/markdown'
 
-  let { content, titles, onNote, onTag, onError }: {
+  let { content, titles, vaultRoot, noteFolder, onNote, onTag, onError }: {
     content: string
     titles: ReadonlySet<string>
+    vaultRoot: string
+    noteFolder: string
     onNote: (title: string) => void
     onTag: (tag: string) => void
     onError: (error: unknown) => void
   } = $props()
 
-  const html = $derived(renderMarkdown(content, titles))
+  const html = $derived(renderMarkdown(content, titles, (src) => {
+    const path = resolveImageSrc(src, vaultRoot, noteFolder)
+    return path === null ? null : convertFileSrc(path)
+  }))
 
   function follow(event: MouseEvent) {
     if (!(event.target instanceof Element) || !(event.currentTarget instanceof Element)) return

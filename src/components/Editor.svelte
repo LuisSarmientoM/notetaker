@@ -7,17 +7,22 @@
   import { markdown } from '@codemirror/lang-markdown'
   import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
   import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemirror/state'
+  import type { SelectionRange } from '@codemirror/state'
   import { Decoration, EditorView, keymap, MatchDecorator, ViewPlugin } from '@codemirror/view'
   import type { ViewUpdate } from '@codemirror/view'
+  import { api } from '../lib/api'
+  import { extensionFor, relativeAttachmentPath } from '../lib/attachments'
   import { completionTrigger, linkApply, rankCompletions } from '../lib/completion'
   import { inlineMarks, startsTag } from '../lib/markdown'
   import { notes, tags, titleKey } from '../lib/stores'
 
-  let { content, titles, locked, onEdit }: {
+  let { content, titles, noteFolder, locked, onEdit, onError }: {
     content: string
     titles: ReadonlySet<string>
+    noteFolder: string
     locked: boolean
     onEdit: (content: string) => void
+    onError: (error: unknown) => void
   } = $props()
 
   let host: HTMLDivElement
@@ -29,6 +34,54 @@
   const wiki = Decoration.mark({ class: 'cm-note-link' })
   const broken = Decoration.mark({ class: 'cm-note-link-broken' })
   const tag = Decoration.mark({ class: 'cm-note-tag' })
+  const pendingPastes = new Set<{ range: SelectionRange }>()
+
+  function pasteImages(event: ClipboardEvent, editor: EditorView) {
+    const clipboard = event.clipboardData
+    if (!clipboard || locked || editor.state.readOnly) return false
+    const images = Array.from(clipboard.items)
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null)
+    if (!images.length) images.push(...Array.from(clipboard.files).filter((file) => file.type.startsWith('image/')))
+    if (!images.length) return false
+
+    event.preventDefault()
+    void insertImages(editor, images).catch(onError)
+    return true
+  }
+
+  async function insertImages(editor: EditorView, images: File[]) {
+    const paste = { range: editor.state.selection.main }
+    pendingPastes.add(paste)
+    const paths: string[] = []
+    try {
+      for (const image of images) {
+        if (!pendingPastes.has(paste) || locked) break
+        const ext = extensionFor(image.type)
+        if (!ext) {
+          onError(`Formato de imagen no admitido: ${image.type}`)
+          continue
+        }
+        try {
+          paths.push(await api.saveAttachment(new Uint8Array(await image.arrayBuffer()), ext))
+        } catch (problem) {
+          onError(problem)
+        }
+      }
+    } finally {
+      const current = pendingPastes.delete(paste)
+      if (paths.length) {
+        if (!current || locked || editor.state.readOnly) {
+          onError('La nota cambió antes de insertar la imagen.')
+        } else {
+          const { from, to } = paste.range
+          const insert = paths.map((path) => `![](${relativeAttachmentPath(noteFolder, path)})`).join('\n')
+          editor.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent: 'input.paste' })
+        }
+      }
+    }
+  }
 
   function inCode(state: EditorState, pos: number, side: 0 | 1 = 1) {
     for (let node = syntaxTree(state).resolveInner(pos, side); node; ) {
@@ -126,15 +179,24 @@
         EditorView.contentAttributes.of({ 'aria-label': 'Contenido de la nota' }),
         marks.of(noteMarks(titles)),
         editable.of([EditorState.readOnly.of(locked), EditorView.editable.of(!locked)]),
+        Prec.highest(EditorView.domEventHandlers({ paste: pasteImages })),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(external))) {
+          if (!update.docChanged) return
+          if (update.transactions.some((transaction) => transaction.annotation(external))) {
+            pendingPastes.clear()
+          } else {
+            // Keep the original paste position as the user continues editing.
+            for (const paste of pendingPastes) paste.range = paste.range.map(update.changes, 1)
             onEdit(update.state.doc.toString())
           }
         }),
       ],
     })
     view = editor
-    return () => editor.destroy()
+    return () => {
+      pendingPastes.clear()
+      editor.destroy()
+    }
   })
 
   $effect(() => view?.dispatch({ effects: marks.reconfigure(noteMarks(titles)) }))

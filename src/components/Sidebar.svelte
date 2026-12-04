@@ -11,6 +11,7 @@
     activeFolder,
     collapsed,
     onNew,
+    onDaily,
     onSelect,
     onSearch,
     onTag,
@@ -22,6 +23,7 @@
     activeFolder: string
     collapsed: boolean
     onNew: (folder?: string) => void
+    onDaily: () => void
     onSelect: (title: string) => void
     onSearch: () => void
     onTag: (tag: string) => void
@@ -71,6 +73,7 @@
     <strong>Notetaker</strong>
     <div class="header-actions">
       <button class="new" type="button" onclick={() => onNew()} aria-label="Nueva nota" title="Nueva nota">+</button>
+      <button class="daily" type="button" onclick={onDaily} title="Nota del día (⌘D)">Hoy</button>
       <button id="collapse-sidebar" class="collapse" type="button" onclick={onCollapse} aria-label="Ocultar barra lateral"
         title="Ocultar barra lateral (⌘/Ctrl+B)" aria-controls="notes-sidebar" aria-expanded="true">«</button>
     </div>
@@ -118,7 +121,8 @@
   .header-actions { display: flex; gap: 0.35rem; }
   button { background: transparent; border: 0; border-radius: 0.4rem; }
   .collapse { width: 2rem; color: var(--text-muted); }
-  .collapse:hover { background: var(--bg-input); }
+  .daily { padding-inline: 0.45rem; color: var(--text-muted); font-size: 0.85rem; }
+  .collapse:hover, .daily:hover { background: var(--bg-input); }
   .new {
     background: var(--accent);
     color: var(--bg-input);

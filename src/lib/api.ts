@@ -14,6 +14,9 @@ export const api = {
   setVault: (path: string) => invoke<void>('set_vault', { path }),
   listNotes: () => invoke<NoteSummary[]>('list_notes'),
   readNote: (title: string) => invoke<NoteDoc>('read_note', { title }),
+  openDaily: () => invoke<string>('open_daily'),
+  saveAttachment: (bytes: Uint8Array, ext: string) =>
+    invoke<string>('save_attachment', bytes, { headers: { 'x-ext': ext } }),
   /** Saves the body; the backend keeps the frontmatter and stamps the edit. */
   saveNote: (title: string, body: string) => invoke<void>('save_note', { title, body }),
   /** `location` is a title or `folder/Title`; resolves to the created title. */
