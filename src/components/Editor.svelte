@@ -4,6 +4,7 @@
   import { minimalSetup } from 'codemirror'
   import { acceptCompletion, autocompletion, completionKeymap, insertCompletionText, pickedCompletion } from '@codemirror/autocomplete'
   import type { Completion, CompletionSource } from '@codemirror/autocomplete'
+  import { isolateHistory } from '@codemirror/commands'
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
   import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
   import { Annotation, Compartment, EditorState, Facet, Prec, StateField, Transaction } from '@codemirror/state'
@@ -13,9 +14,12 @@
   import { api } from '../lib/api'
   import { extensionFor, relativeAttachmentPath } from '../lib/attachments'
   import { completionTrigger, linkApply, rankCompletions } from '../lib/completion'
+  import { menuAnchor, opensContextMenu, type MenuEntry, type Point } from '../lib/contextMenu'
+  import { toggleInline, toggleLine, type InlineFormat, type LineFormat } from '../lib/format'
   import { collectBlocks, collectInline, toggleTaskChange } from '../lib/livePreview'
   import { inlineMarks, renderNoteMarkdown, startsTag } from '../lib/markdown'
   import { notes, tags, titleKey } from '../lib/stores'
+  import ContextMenu from './ContextMenu.svelte'
 
   let { content, titles, vaultRoot, noteFolder, live, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
     content: string
@@ -42,6 +46,78 @@
   const broken = Decoration.mark({ class: 'cm-note-link-broken' })
   const tag = Decoration.mark({ class: 'cm-note-tag' })
   const pendingPastes = new Set<{ range: SelectionRange }>()
+  let context = $state.raw<{ anchor: Point; editor: EditorView; restoreFocus: () => void } | null>(null)
+
+  function showContext(event: MouseEvent | KeyboardEvent, editor: EditorView) {
+    const keyboard = 'key' in event
+    if (keyboard && (!opensContextMenu(event) || event.defaultPrevented)) return
+    const focused = keyboard && event.target instanceof HTMLElement ? event.target : editor.contentDOM
+    const caret = keyboard && focused === editor.contentDOM ? editor.coordsAtPos(editor.state.selection.main.head) : null
+    const anchor = menuAnchor(event, focused, caret ? { x: caret.left, y: caret.bottom } : undefined)
+    if (!anchor) return
+    event.preventDefault()
+    if (!keyboard) {
+      const pos = editor.posAtCoords(anchor, false)
+      const { from, to } = editor.state.selection.main
+      if (pos !== null && (pos < from || pos > to)) editor.dispatch({ selection: { anchor: pos } })
+    }
+    context = {
+      anchor,
+      editor,
+      restoreFocus: () => {
+        if (focused === editor.contentDOM || !focused.isConnected) editor.focus()
+        else focused.focus({ preventScroll: true })
+      },
+    }
+  }
+
+  function canEdit(editor: EditorView) {
+    return !locked && !editor.state.readOnly
+  }
+
+  async function useClipboard(editor: EditorView, action: 'cut' | 'copy' | 'paste') {
+    if (action !== 'copy' && !canEdit(editor)) return
+    const { state } = editor
+    const { from, to, empty } = state.selection.main
+    let text = ''
+    try {
+      if (action === 'paste') text = await navigator.clipboard.readText()
+      else if (!empty) await navigator.clipboard.writeText(state.sliceDoc(from, to))
+      else return
+    } catch (problem) {
+      onError(action === 'paste' ? 'Usa ⌘V para pegar' : problem)
+      return
+    }
+    if (action === 'copy' || !editor.dom.isConnected || !canEdit(editor) || editor.state.doc !== state.doc) return
+    const insert = state.toText(text)
+    editor.dispatch({
+      changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true,
+      annotations: isolateHistory.of('full'), userEvent: action === 'cut' ? 'delete.cut' : 'input.paste',
+    })
+  }
+
+  function contextEntries(editor: EditorView): MenuEntry[] {
+    const noSelection = editor.state.selection.main.empty
+    const readOnly = !canEdit(editor)
+    const wrap = (label: string, format: InlineFormat) => ({
+      label, disabled: readOnly, run: () => { if (canEdit(editor)) editor.dispatch(toggleInline(editor.state, format)) },
+    })
+    const line = (label: string, format: LineFormat) => ({
+      label, disabled: readOnly, run: () => { if (canEdit(editor)) editor.dispatch(toggleLine(editor.state, format)) },
+    })
+    return [
+      { label: 'Cortar', disabled: readOnly || noSelection, run: () => void useClipboard(editor, 'cut') },
+      { label: 'Copiar', disabled: noSelection, run: () => void useClipboard(editor, 'copy') },
+      { label: 'Pegar', disabled: readOnly, run: () => void useClipboard(editor, 'paste') },
+      null,
+      wrap('Negrita', 'bold'), wrap('Cursiva', 'italic'), wrap('Tachado', 'strike'), wrap('Código', 'code'),
+      null,
+      line('Título 1', 'h1'), line('Título 2', 'h2'), line('Título 3', 'h3'),
+      line('Lista', 'list'), line('Tarea', 'task'),
+      null,
+      wrap('Enlace a nota', 'link'),
+    ]
+  }
 
   function pasteImages(event: ClipboardEvent, editor: EditorView) {
     const clipboard = event.clipboardData
@@ -345,8 +421,13 @@
         }),
       ],
     })
+    const show = (event: MouseEvent | KeyboardEvent) => showContext(event, editor)
+    editor.dom.addEventListener('contextmenu', show)
+    editor.dom.addEventListener('keydown', show)
     view = editor
     return () => {
+      editor.dom.removeEventListener('contextmenu', show)
+      editor.dom.removeEventListener('keydown', show)
       pendingPastes.clear()
       editor.destroy()
     }
@@ -376,3 +457,11 @@
 </script>
 
 <div bind:this={host}></div>
+
+{#if context}
+  {@const { anchor, editor, restoreFocus } = context}
+  {#key context}
+    <ContextMenu {anchor} entries={contextEntries(editor)} label="Acciones de edición" {restoreFocus}
+      onClose={() => { context = null }} />
+  {/key}
+{/if}

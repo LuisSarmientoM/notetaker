@@ -8,12 +8,15 @@
   import ShortcutsHelp from './components/ShortcutsHelp.svelte'
   import Editor from './components/Editor.svelte'
   import Backlinks from './components/Backlinks.svelte'
+  import ConfirmDialog from './components/ConfirmDialog.svelte'
+  import MoveDialog from './components/MoveDialog.svelte'
   import { api } from './lib/api'
   import type { NoteDoc, TaskHit } from './lib/api'
   import { parseEditorMode } from './lib/livePreview'
   import type { EditorMode } from './lib/livePreview'
   import { formatShortcut, generalShortcuts, shortcutForEvent, shortcutModifier } from './lib/shortcuts'
   import { activeNote, notes, tags, titleKey } from './lib/stores'
+  import { folderAncestors } from './lib/tree'
 
   let vault = $state<string | null>(null)
   let loading = $state(true)
@@ -30,6 +33,7 @@
   let sidebarToggleButton = $state<HTMLButtonElement>()
   const sidebarToggleLabel = $derived(sidebarCollapsed ? 'Mostrar barra lateral' : 'Ocultar barra lateral')
   type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'help' }
+    | { kind: 'move' | 'delete'; title: string }
   let overlay = $state<Overlay | null>(null)
   let overlayReturnFocus: HTMLElement | null = null
   let focusLine = $state<{ line: number; nonce: number } | null>(null)
@@ -42,6 +46,7 @@
   let newTemplate = $state('')
   let newTitleInput = $state<HTMLInputElement>()
   let draftTitle = $state('')
+  let titleInput = $state<HTMLInputElement>()
   let refreshVersion = $state(0)
   let references = $state<string[]>([])
 
@@ -284,13 +289,50 @@
     const old = activeTitle
     const title = draftTitle
     if (!old || title === old) return
-    void runAction(async () => {
+    void relocateNote(old, title)
+  }
+
+  function relocateNote(title: string, destination: string) {
+    return runAction(async () => {
+      const wasActive = activeTitle !== null && titleKey(activeTitle) === titleKey(title)
       await flushSave()
-      const renamed = await api.renameNote(old, title)
+      const renamed = await api.renameNote(title, destination)
       refresh()
       // The backend may have rewritten references in the renamed note itself.
-      setActive(await api.readNote(renamed))
+      if (wasActive) setActive(await api.readNote(renamed))
     })
+  }
+
+  async function focusRename(title: string) {
+    if (busy) return
+    await selectNote(title)
+    await tick()
+    if (activeTitle !== null && titleKey(activeTitle) === titleKey(title)) {
+      titleInput?.focus()
+      titleInput?.select()
+    }
+  }
+
+  function moveNote(title: string, folder: string) {
+    if (busy) return
+    void closeOverlay()
+    void relocateNote(title, folder ? `${folder}/${title}` : `/${title}`)
+  }
+
+  function deleteNote(title: string) {
+    if (busy) return
+    void closeOverlay()
+    void runAction(async () => {
+      await flushSave()
+      await api.deleteNote(title)
+      if (activeTitle !== null && titleKey(activeTitle) === titleKey(title)) activeNote.set(null)
+      refresh()
+    })
+  }
+
+  function suppressContextMenu(event: MouseEvent) {
+    if (event.target instanceof Element && event.target.closest('input:not([type="checkbox"]), textarea')) return
+    event.preventDefault()
   }
 
   function openOverlay(next: Overlay) {
@@ -401,7 +443,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={shortcuts} />
+<svelte:window onkeydowncapture={shortcuts} oncontextmenucapture={suppressContextMenu} />
 
 {#snippet shortcutsButton()}
   <button type="button" class="help-button" aria-haspopup="dialog" aria-label="Atajos de teclado"
@@ -425,8 +467,10 @@
 {:else}
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
     <Sidebar items={$notes} tags={$tags} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
-      {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch}
-      onTasks={() => openOverlay({ kind: 'tasks' })} onTag={searchTag} />
+      {busy} {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch}
+      onTasks={() => openOverlay({ kind: 'tasks' })} onTag={searchTag} onRename={focusRename}
+      onMove={(title) => openOverlay({ kind: 'move', title })}
+      onDelete={(title) => openOverlay({ kind: 'delete', title })} />
     <main class="reading-pane">
       <div class="note-controls">
         <button id="collapse-sidebar" type="button" class="link sidebar-toggle" bind:this={sidebarToggleButton}
@@ -471,7 +515,7 @@
           {#key $activeNote.title}
             <form onsubmit={renameNote}>
               <h1 class="visually-hidden">{$activeNote.title}</h1>
-              <input class="title" aria-label="Título de la nota" bind:value={draftTitle} readonly={busy}
+              <input class="title" aria-label="Título de la nota" bind:this={titleInput} bind:value={draftTitle} readonly={busy}
                 title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
             </form>
             {#if metaLine}<p id="note-meta" class="note-meta" hidden={!detailsVisible}>{metaLine}</p>{/if}
@@ -495,6 +539,13 @@
   <TasksPanel {refreshVersion} {busy} onToggle={toggleTask} onSelect={selectTask} onClose={closeOverlay} />
 {:else if overlay?.kind === 'help'}
   <ShortcutsHelp {modifier} onClose={closeOverlay} />
+{:else if overlay?.kind === 'move'}
+  {@const title = overlay.title}
+  <MoveDialog {title} folders={[...new Set($notes.flatMap(({ folder }) => folderAncestors(folder)))].sort()}
+    onMove={(folder) => moveNote(title, folder)} onClose={closeOverlay} />
+{:else if overlay?.kind === 'delete'}
+  {@const title = overlay.title}
+  <ConfirmDialog {title} onConfirm={() => deleteNote(title)} onClose={closeOverlay} />
 {/if}
 
 <style>

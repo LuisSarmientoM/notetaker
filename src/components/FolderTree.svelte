@@ -3,13 +3,14 @@
   import type { NoteBranch } from '../lib/tree'
 
   let {
-    tree, expandedFolders, activeTitle, onToggle, onSelect,
+    tree, expandedFolders, activeTitle, onToggle, onSelect, onContext,
   }: {
     tree: NoteBranch
     expandedFolders: ReadonlySet<string>
     activeTitle: string | null
     onToggle: (path: string) => void
     onSelect: (title: string) => void
+    onContext: (event: MouseEvent | KeyboardEvent, target: { title: string; folder: string } | { folder: string }) => void
   } = $props()
 </script>
 
@@ -18,9 +19,10 @@
     {#each branch.folders as folder (folder.path)}
       {@const expanded = expandedFolders.has(folder.path)}
       <li>
-        <button type="button" class="folder" aria-expanded={expanded}
+        <button type="button" class="folder" aria-expanded={expanded} aria-haspopup="menu"
           aria-label={`${folder.name}, ${folder.noteCount} ${folder.noteCount === 1 ? 'nota' : 'notas'}`}
-          onclick={() => onToggle(folder.path)}>
+          onclick={() => onToggle(folder.path)} oncontextmenu={(event) => onContext(event, { folder: folder.path })}
+          onkeydown={(event) => onContext(event, { folder: folder.path })}>
           <span class="chevron" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -34,7 +36,9 @@
     {#each branch.notes as note (note.title)}
       {@const active = activeTitle !== null && titleKey(note.title) === titleKey(activeTitle)}
       <li>
-        <button type="button" class="note" class:active aria-current={active ? 'true' : undefined} onclick={() => onSelect(note.title)}>
+        <button type="button" class="note" class:active aria-current={active ? 'true' : undefined} aria-haspopup="menu"
+          onclick={() => onSelect(note.title)} oncontextmenu={(event) => onContext(event, note)}
+          onkeydown={(event) => onContext(event, note)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6" />
           </svg>

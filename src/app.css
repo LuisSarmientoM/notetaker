@@ -29,6 +29,24 @@ button:disabled { cursor: default; }
 a { color: var(--link); }
 ::selection { background: var(--bg-active); color: var(--text); }
 
+.note-action-dialog {
+  width: min(26rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); padding: 0;
+  border: 1px solid var(--border); border-radius: 0.75rem; background: var(--bg-sidebar); color: var(--text);
+}
+.note-action-dialog::backdrop { background: var(--bg); opacity: 0.8; }
+.note-action-dialog > :is(div, form) { padding: 1rem; }
+.note-action-dialog h2 { font-size: 1.1rem; margin: 0 0 0.7rem; overflow-wrap: anywhere; }
+.note-action-dialog p { margin: 0.5rem 0; color: var(--text-muted); }
+.note-action-dialog label { display: block; margin-bottom: 0.3rem; }
+.note-action-dialog input, .note-action-dialog button {
+  padding: 0.4rem 0.6rem; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--bg-input);
+}
+.note-action-dialog input { width: 100%; }
+.note-action-dialog footer { display: flex; justify-content: end; gap: 0.5rem; margin-top: 1rem; }
+.note-action-dialog button:hover { background: var(--bg-active); }
+.note-action-dialog button.primary { color: var(--accent); }
+.note-action-dialog button.danger { color: var(--error); }
+
 .agent-badge {
   display: inline-block; background: var(--bg-input); color: var(--text-muted);
   border-radius: 1rem; padding: 0.05rem 0.3rem; font-size: 0.67rem;
