@@ -19,8 +19,10 @@ export const api = {
     invoke<string>('save_attachment', bytes, { headers: { 'x-ext': ext } }),
   /** Saves the body; the backend keeps the frontmatter and stamps the edit. */
   saveNote: (title: string, body: string) => invoke<void>('save_note', { title, body }),
-  /** `location` is a title or `folder/Title`; resolves to the created title. */
-  createNote: (location: string) => invoke<string>('create_note', { location }),
+  /** `location` is a title or `folder/Title`; `template` names a note in Plantillas/. */
+  createNote: (location: string, template?: string) =>
+    invoke<string>('create_note', { location, template: template || null }),
+  listTemplates: () => invoke<string[]>('list_templates'),
   /** `newLocation` is a title or `folder/Title`; resolves to the resulting title. */
   renameNote: (old: string, newLocation: string) => invoke<string>('rename_note', { old, new: newLocation }),
   deleteNote: (title: string) => invoke<void>('delete_note', { title }),

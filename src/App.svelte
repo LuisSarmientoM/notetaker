@@ -27,6 +27,8 @@
   let searchReturnFocus: HTMLElement | null = null
   let creating = $state(false)
   let newTitle = $state('')
+  let templates = $state<string[]>([])
+  let newTemplate = $state('')
   let newTitleInput = $state<HTMLInputElement>()
   let draftTitle = $state('')
   let refreshVersion = $state(0)
@@ -243,7 +245,9 @@
     if (busy) return
     if (folder) newTitle = `${folder}/`
     else if (!creating) newTitle = ''
+    if (!creating) newTemplate = ''
     creating = true
+    templates = await api.listTemplates().catch(() => [])
     await tick()
     newTitleInput?.focus()
     if (folder) newTitleInput?.setSelectionRange(newTitle.length, newTitle.length)
@@ -252,9 +256,10 @@
   function createNote(event: SubmitEvent) {
     event.preventDefault()
     const title = newTitle
+    const template = newTemplate
     void runAction(async () => {
       await flushSave()
-      const created = await api.createNote(title)
+      const created = await api.createNote(title, template)
       refresh()
       setActive(await api.readNote(created))
       creating = false
@@ -397,6 +402,12 @@
             <label for="new-title">Nueva nota</label>
             <div>
               <input id="new-title" bind:this={newTitleInput} bind:value={newTitle} disabled={busy} placeholder="Título o carpeta/Título" />
+              {#if templates.length}
+                <select aria-label="Plantilla" bind:value={newTemplate} disabled={busy}>
+                  <option value="">Sin plantilla</option>
+                  {#each templates as name (name)}<option value={name}>{name}</option>{/each}
+                </select>
+              {/if}
               <button class="accent" type="submit" disabled={busy}>Crear</button>
               <button class="link" type="button" onclick={() => { creating = false }} disabled={busy}>Cancelar</button>
             </div>
@@ -462,6 +473,7 @@
   .create { margin-bottom: 1.5rem; }
   .create label { display: block; margin-bottom: 0.4rem; color: var(--text-muted); }
   .create > div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .create select { padding: 0.35rem 0.4rem; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--bg-input); color: var(--text); }
   .create input { min-width: 0; padding: 0.35rem 0.6rem; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--bg-input); }
   .create input::placeholder { color: var(--text-muted); opacity: 1; }
   .error, .welcome .error { color: var(--error); overflow-wrap: anywhere; }
