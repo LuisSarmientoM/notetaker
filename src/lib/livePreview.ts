@@ -7,11 +7,12 @@ type Task = Span & { checked: boolean }
 type WikiLink = Span & { title: string }
 type Block = Span & { kind: 'code' | 'table' | 'image'; source: string }
 
-export type EditorMode = 'live' | 'source' | 'preview'
+export type EditorMode = 'live' | 'source'
 export type RenderedMode = Exclude<EditorMode, 'source'>
 
+/** The removed read-only `preview` mode, like any unknown value, falls back to live. */
 export function parseEditorMode(value: string | null): EditorMode {
-  return value === 'source' || value === 'preview' ? value : 'live'
+  return value === 'source' ? 'source' : 'live'
 }
 
 function touchesSelection(state: EditorState, from: number, to: number) {
@@ -58,6 +59,7 @@ export function collectInline(state: EditorState, visible: readonly Span[]) {
   const headings = new Map<number, number>()
   const tasks = new Map<number, Task>()
   const wikiLinks = new Map<number, WikiLink>()
+  const rules = new Set<number>()
   const tree = syntaxTree(state)
 
   for (const range of visible) {
@@ -91,6 +93,15 @@ export function collectInline(state: EditorState, visible: readonly Span[]) {
           hide(opening.from, opening.to + after)
           if (marks[1]) hide(marks[1].from, marks[1].to)
         }
+      } else if (name === 'HorizontalRule') {
+        const line = state.doc.lineAt(from)
+        if (!touchesSelection(state, line.from, line.to)) rules.add(line.from)
+        hide(from, to)
+      } else if (name === 'SetextHeading1' || name === 'SetextHeading2') {
+        // `Text\n---` is a level-2 heading in Markdown, not a rule.
+        if (!touchesSelection(state, from, to)) headings.set(state.doc.lineAt(from).from, name === 'SetextHeading1' ? 1 : 2)
+        const underline = node.node.getChild('HeaderMark')
+        if (underline) hide(underline.from, underline.to)
       } else if (name === 'EmphasisMark' || name === 'CodeMark') {
         hide(from, to)
       } else if (name === 'Link') {
@@ -128,6 +139,7 @@ export function collectInline(state: EditorState, visible: readonly Span[]) {
     headings: [...headings].map(([from, level]) => ({ from, level })),
     tasks: [...tasks.values()],
     wikiLinks: [...wikiLinks.values()],
+    rules: [...rules].sort((a, b) => a - b).map((from) => ({ from })),
   }
 }
 

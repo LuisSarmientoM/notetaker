@@ -2,7 +2,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
-import { collectBlocks, collectInline, parseTaskLine, toggleTaskChange } from './livePreview'
+import { collectBlocks, collectInline, parseEditorMode, parseTaskLine, toggleTaskChange } from './livePreview'
 
 function editor(doc: string, selection = EditorSelection.single(0), readOnly = false) {
   return EditorState.create({
@@ -43,7 +43,7 @@ describe('live inline decorations', () => {
 
   it('does not hide markup or put tasks or links inside fenced code', () => {
     const state = editor('\n~~~\n# heading\n**bold** [[Note]] [a](b)\n- [x] tarea\n~~~\n```\n_a_\n```')
-    expect(inline(state)).toEqual({ hidden: [], headings: [], tasks: [], wikiLinks: [] })
+    expect(inline(state)).toEqual({ hidden: [], headings: [], tasks: [], wikiLinks: [], rules: [] })
   })
 
   it('decorates only the visible ranges, even when they are disjoint', () => {
@@ -58,6 +58,7 @@ describe('live inline decorations', () => {
     expect(inline(state)).toEqual({
       hidden: [state.doc.toString().indexOf('`'), state.doc.toString().lastIndexOf('`')].map((from) => ({ from, to: from + 1 })),
       headings: [], tasks: [], wikiLinks: [],
+      rules: [],
     })
   })
 })
@@ -119,5 +120,39 @@ describe('live block widgets', () => {
     expect(collectBlocks(state)).toEqual([
       { from: doc.length, to: doc.length, kind: 'image', source: '![foto](../attachments/a.png)' },
     ])
+  })
+})
+
+describe('horizontal rules and setext headings', () => {
+  it('turns a standalone --- into a rule outside the cursor line', () => {
+    const state = editor('uno\n\n---\n\ndos', EditorSelection.single(0))
+    const { rules, hidden } = inline(state)
+    expect(rules).toEqual([{ from: 5 }])
+    expect(hidden.map(({ from, to }) => state.sliceDoc(from, to))).toEqual(['---'])
+  })
+
+  it('accepts *** and ___ and leaves the rule raw on the cursor line', () => {
+    const state = editor('a\n\n***\n\n___', EditorSelection.single(4))
+    expect(inline(state).rules).toEqual([{ from: 8 }])
+  })
+
+  it('never treats --- inside fenced code as a rule', () => {
+    expect(inline(editor('x\n\n```\n---\n```', EditorSelection.single(0))).rules).toEqual([])
+  })
+
+  it('sizes a setext heading and hides its underline', () => {
+    const state = editor('x\n\nTítulo\n---\n\ny', EditorSelection.single(0))
+    const { headings, hidden, rules } = inline(state)
+    expect(headings).toEqual([{ from: 3, level: 2 }])
+    expect(rules).toEqual([])
+    expect(hidden.map(({ from, to }) => state.sliceDoc(from, to))).toEqual(['---'])
+  })
+})
+
+describe('parseEditorMode', () => {
+  it('keeps source and maps everything else, including the removed preview mode, to live', () => {
+    expect(parseEditorMode('source')).toBe('source')
+    expect(parseEditorMode('preview')).toBe('live')
+    expect(parseEditorMode(null)).toBe('live')
   })
 })

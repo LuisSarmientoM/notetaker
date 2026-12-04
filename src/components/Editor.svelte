@@ -251,12 +251,14 @@
 
   const hideMarkup = Decoration.replace({})
   const headingLines = Array.from({ length: 6 }, (_, i) => Decoration.line({ class: `cm-live-h${i + 1}` }))
+  const ruleLine = Decoration.line({ class: 'cm-live-hr' })
 
   function inlineDecorations(view: EditorView) {
-    const { hidden, headings, tasks, wikiLinks } = collectInline(view.state, view.visibleRanges)
+    const { hidden, headings, tasks, wikiLinks, rules } = collectInline(view.state, view.visibleRanges)
     return Decoration.set([
       ...hidden.map(({ from, to }) => hideMarkup.range(from, to)),
       ...headings.map(({ from, level }) => headingLines[level - 1].range(from)),
+      ...rules.map(({ from }) => ruleLine.range(from)),
       ...tasks.map(({ from, to, checked }) => Decoration.replace({ widget: new TaskWidget(checked, view.state.readOnly) }).range(from, to)),
       ...wikiLinks.map(({ from, to, title }) => Decoration.mark({ class: 'cm-live-wiki', attributes: { 'data-note-title': title } }).range(from, to)),
     ], true)
@@ -306,6 +308,8 @@
     '.cm-note-link': { color: 'var(--link)' },
     '.cm-note-link-broken': { color: 'var(--link-broken)' },
     '.cm-note-tag': { color: 'var(--text-muted)' },
+    // The hidden `---` leaves an empty line; draw the rule through its middle.
+    '.cm-line.cm-live-hr': { backgroundImage: 'linear-gradient(var(--border), var(--border))', backgroundSize: '100% 1px', backgroundRepeat: 'no-repeat', backgroundPosition: 'center' },
     '& .cm-tooltip.cm-tooltip-autocomplete': {
       color: 'var(--text)', backgroundColor: 'var(--bg-sidebar)', border: '1px solid var(--border)',
     },

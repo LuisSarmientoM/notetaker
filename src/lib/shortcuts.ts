@@ -4,7 +4,7 @@ type ShortcutEvent = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey
 export const generalShortcuts = {
   newNote: { key: 'n', description: 'Nueva nota' },
   search: { key: 'k', description: 'Buscar' },
-  preview: { key: 'e', description: 'Alternar código fuente' },
+  preview: { key: 'e', description: 'Alternar entre vista en vivo y código fuente' },
   sidebar: { key: 'b', description: 'Mostrar u ocultar la barra lateral' },
   daily: { key: 'd', description: 'Nota del día' },
   tasks: { key: 't', description: 'Tareas' },

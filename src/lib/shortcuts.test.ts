@@ -24,7 +24,7 @@ describe('shortcut help', () => {
 
   it('describes the source toggle in shortcut help', () => {
     expect(shortcutGroups[0].shortcuts.find(({ key }) => key === 'e')).toEqual({
-      key: 'e', description: 'Alternar código fuente',
+      key: 'e', description: 'Alternar entre vista en vivo y código fuente',
     })
   })
 

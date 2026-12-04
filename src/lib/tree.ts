@@ -7,7 +7,7 @@ export type NoteBranch = {
   notes: TreeNote[]
 }
 
-export type NoteFolder = NoteBranch & { name: string; path: string }
+export type NoteFolder = NoteBranch & { name: string; path: string; noteCount: number }
 
 const alphabetical = new Intl.Collator('es', { sensitivity: 'accent' }).compare
 
@@ -25,10 +25,11 @@ export function buildNoteTree(notes: readonly TreeNote[]): NoteBranch {
     for (const path of folderAncestors(note.folder)) {
       let folder = folders.get(path)
       if (!folder) {
-        folder = { name: path.slice(path.lastIndexOf('/') + 1), path, folders: [], notes: [] }
+        folder = { name: path.slice(path.lastIndexOf('/') + 1), path, folders: [], notes: [], noteCount: 0 }
         folders.set(path, folder)
         branch.folders.push(folder)
       }
+      folder.noteCount += 1
       branch = folder
     }
     branch.notes.push(note)

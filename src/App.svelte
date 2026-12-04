@@ -7,12 +7,11 @@
   import TasksPanel from './components/TasksPanel.svelte'
   import ShortcutsHelp from './components/ShortcutsHelp.svelte'
   import Editor from './components/Editor.svelte'
-  import Preview from './components/Preview.svelte'
   import Backlinks from './components/Backlinks.svelte'
   import { api } from './lib/api'
   import type { NoteDoc, TaskHit } from './lib/api'
   import { parseEditorMode } from './lib/livePreview'
-  import type { EditorMode, RenderedMode } from './lib/livePreview'
+  import type { EditorMode } from './lib/livePreview'
   import { formatShortcut, generalShortcuts, shortcutForEvent, shortcutModifier } from './lib/shortcuts'
   import { activeNote, notes, tags, titleKey } from './lib/stores'
 
@@ -23,16 +22,13 @@
   let saveError = $state('')
   let saving = $state(false)
   const editorModeKey = 'notetaker:editor-mode'
-  const returnModeKey = 'notetaker:editor-mode-return'
-  const initialMode = readEditorMode(editorModeKey)
-  let editorMode = $state<EditorMode>(initialMode)
-  let lastRenderedMode: RenderedMode = initialMode !== 'source' ? initialMode
-    : readEditorMode(returnModeKey) === 'preview' ? 'preview' : 'live'
+  let editorMode = $state(readEditorMode())
   const sidebarStorageKey = 'notetaker:sidebar-collapsed'
   let sidebarCollapsed = $state(readSidebarCollapsed())
   const detailsStorageKey = 'notetaker:note-details-visible'
   let detailsVisible = $state(readDetailsVisible())
-  let expandSidebarButton = $state<HTMLButtonElement>()
+  let sidebarToggleButton = $state<HTMLButtonElement>()
+  const sidebarToggleLabel = $derived(sidebarCollapsed ? 'Mostrar barra lateral' : 'Ocultar barra lateral')
   type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'help' }
   let overlay = $state<Overlay | null>(null)
   let overlayReturnFocus: HTMLElement | null = null
@@ -75,34 +71,23 @@
     return `${label}${name ? ` por ${name}` : ''} el ${metaDate.format(new Date(date))}`
   }
 
-  function readEditorMode(key: string) {
-    try { return parseEditorMode(localStorage.getItem(key)) } catch { return 'live' }
+  function readEditorMode(): EditorMode {
+    try { return parseEditorMode(localStorage.getItem(editorModeKey)) } catch { return 'live' }
   }
 
-  function setEditorMode(next: EditorMode) {
-    editorMode = next
-    if (next !== 'source') lastRenderedMode = next
-    try {
-      localStorage.setItem(editorModeKey, next)
-      localStorage.setItem(returnModeKey, lastRenderedMode)
-    } catch { /* Storage is optional. */ }
+  function toggleEditorMode() {
+    editorMode = editorMode === 'source' ? 'live' : 'source'
+    try { localStorage.setItem(editorModeKey, editorMode) } catch { /* Storage is optional. */ }
   }
 
   function readSidebarCollapsed() {
     try { return localStorage.getItem(sidebarStorageKey) === 'true' } catch { return false }
   }
 
-  async function setSidebarCollapsed(collapsed: boolean) {
-    const restoreFocus = collapsed
-      ? Boolean(document.activeElement?.closest('#notes-sidebar'))
-      : document.activeElement === expandSidebarButton
+  function setSidebarCollapsed(collapsed: boolean) {
+    if (collapsed && document.activeElement?.closest('#notes-sidebar')) sidebarToggleButton?.focus()
     sidebarCollapsed = collapsed
     try { localStorage.setItem(sidebarStorageKey, String(collapsed)) } catch { /* Storage is optional. */ }
-    await tick()
-    if (restoreFocus) {
-      if (collapsed) expandSidebarButton?.focus()
-      else document.getElementById('collapse-sidebar')?.focus()
-    }
   }
 
   function readDetailsVisible() {
@@ -291,7 +276,6 @@
       refresh()
       setActive(await api.readNote(created))
       creating = false
-      if (editorMode === 'preview') setEditorMode('live')
     })
   }
 
@@ -357,7 +341,6 @@
     const isTargetActive = () => activeTitle !== null && titleKey(activeTitle) === titleKey(task.title)
     if (!isTargetActive()) await selectNote(task.title)
     if (isTargetActive() && overlay === null) {
-      if (editorMode === 'preview') setEditorMode('live')
       focusLine = { line: task.body_line, nonce: ++focusNonce }
     }
   }
@@ -408,12 +391,12 @@
     if (overlay !== null) return
     switch (action) {
       case 'newNote': void startNew(); break
-      case 'sidebar': void setSidebarCollapsed(!sidebarCollapsed); break
+      case 'sidebar': setSidebarCollapsed(!sidebarCollapsed); break
       case 'search': openSearch(); break
       case 'daily': void openDaily(); break
       case 'tasks': openOverlay({ kind: 'tasks' }); break
       case 'help': openOverlay({ kind: 'help' }); break
-      case 'preview': if (activeTitle && !busy) setEditorMode(editorMode === 'source' ? lastRenderedMode : 'source'); break
+      case 'preview': if (activeTitle && !busy) toggleEditorMode(); break
     }
   }
 </script>
@@ -443,36 +426,29 @@
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
     <Sidebar items={$notes} tags={$tags} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
       {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch}
-      onTasks={() => openOverlay({ kind: 'tasks' })} onTag={searchTag} onCollapse={() => setSidebarCollapsed(true)} />
+      onTasks={() => openOverlay({ kind: 'tasks' })} onTag={searchTag} />
     <main class="reading-pane">
-      {#if $activeNote || sidebarCollapsed}
-        <div class="note-controls">
-          {#if sidebarCollapsed}
-            <button type="button" class="link expand-sidebar" bind:this={expandSidebarButton} onclick={() => setSidebarCollapsed(false)}
-              aria-label="Mostrar barra lateral" title={`Mostrar barra lateral (${formatShortcut(generalShortcuts.sidebar.key, modifier)})`}
-              aria-controls="notes-sidebar" aria-expanded="false">»</button>
+      <div class="note-controls">
+        <button id="collapse-sidebar" type="button" class="link sidebar-toggle" bind:this={sidebarToggleButton}
+          onclick={() => setSidebarCollapsed(!sidebarCollapsed)} aria-label={sidebarToggleLabel}
+          title={`${sidebarToggleLabel} (${formatShortcut(generalShortcuts.sidebar.key, modifier)})`}
+          aria-controls="notes-sidebar" aria-expanded={!sidebarCollapsed}>{sidebarCollapsed ? '»' : '«'}</button>
+        {#if $activeNote}
+          <span role="status">{saving ? 'Guardando…' : dirty ? 'Sin guardar' : 'Guardado'}</span>
+          {#if metaLine}
+            <button type="button" class="link details-toggle" onclick={toggleDetails} aria-label="Detalles" title="Detalles"
+              aria-pressed={detailsVisible} aria-controls="note-meta">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v6m0-10v2" />
+              </svg>
+            </button>
           {/if}
-          {#if $activeNote}
-            <span role="status">{saving ? 'Guardando…' : dirty ? 'Sin guardar' : 'Guardado'}</span>
-            {#if metaLine}
-              <button type="button" class="link details-toggle" onclick={toggleDetails} aria-label="Detalles" title="Detalles"
-                aria-pressed={detailsVisible} aria-controls="note-meta">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 11v6m0-10v2" />
-                </svg>
-              </button>
-            {/if}
-            <select class="editor-mode" aria-label="Modo del editor" value={editorMode} disabled={busy}
-              title={`${generalShortcuts.preview.description} (${formatShortcut(generalShortcuts.preview.key, modifier)})`}
-              onchange={(event) => setEditorMode(parseEditorMode(event.currentTarget.value))}>
-              <option value="live">En vivo</option>
-              <option value="source">Fuente</option>
-              <option value="preview">Lectura</option>
-            </select>
-          {/if}
-        </div>
-      {/if}
+          <button type="button" class="link editor-mode" aria-pressed={editorMode === 'source'} disabled={busy}
+            title={`${generalShortcuts.preview.description} (${formatShortcut(generalShortcuts.preview.key, modifier)})`}
+            onclick={toggleEditorMode}>Fuente</button>
+        {/if}
+      </div>
       <div class="column">
         {#if error || saveError}<p class="error" role="alert">{saveError || error}</p>{/if}
         {#if creating}
@@ -499,14 +475,9 @@
                 title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
             </form>
             {#if metaLine}<p id="note-meta" class="note-meta" hidden={!detailsVisible}>{metaLine}</p>{/if}
-            {#if editorMode === 'preview'}
-              <Preview content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
-                onNote={(title) => selectNote(title, true)} onTag={searchTag} onError={showError} />
-            {:else}
-              <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
-                live={editorMode === 'live'} locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
-                onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
-            {/if}
+            <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
+              live={editorMode === 'live'} locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
+              onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
             <Backlinks titles={references} onSelect={selectNote} />
           {/key}
         {:else if !creating}
@@ -549,11 +520,9 @@
     display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center;
     gap: 1.25rem; padding: 1.15rem 1.5rem 0; color: var(--text-muted); font-size: 0.9rem;
   }
-  .editor-mode {
-    font: inherit; color: var(--text); background: var(--bg-input);
-    border: 1px solid var(--border); border-radius: 0.35rem; padding: 0.25rem 0.4rem;
-  }
-  .expand-sidebar { margin-inline-end: auto; }
+  .editor-mode { color: var(--text-muted); }
+  .editor-mode[aria-pressed="true"] { color: var(--text); background: var(--bg-active); }
+  .sidebar-toggle { margin-inline-end: auto; }
   .details-toggle { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; }
   .details-toggle[aria-pressed="true"] { background: var(--bg-input); }
   .column { max-width: 720px; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); box-sizing: content-box; }
