@@ -1,5 +1,5 @@
 use crate::index::{Index, NoteSummary, SearchHit, TagCount};
-use crate::vault::Vault;
+use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
 use crate::config;
 use notify::RecommendedWatcher;
@@ -97,20 +97,37 @@ pub(crate) fn save_note(state: State<'_, Backend>, title: String, content: Strin
     })
 }
 
+/// `location` is a title or `folder/sub/Title`; returns the created title.
 #[tauri::command]
-pub(crate) fn create_note(state: State<'_, Backend>, title: String) -> Result<(), String> {
+pub(crate) fn create_note(state: State<'_, Backend>, location: String) -> Result<String, String> {
     state.with_vault(|active| {
-        let file = active.vault.create(&title, "").map_err(message)?;
-        active.index.reindex_file(&active.vault, &file).map_err(message)
+        let (folder, title) = vault::split_location(&location);
+        let file = active.vault.create_in(folder, title, "").map_err(message)?;
+        active.index.reindex_file(&active.vault, &file).map_err(message)?;
+        Ok(file.title)
     })
 }
 
+/// `new` is a title (rename in place) or `folder/sub/Title` (rename and move);
+/// a leading `/` moves to the vault root. Returns the resulting title.
 #[tauri::command]
-pub(crate) fn rename_note(state: State<'_, Backend>, old: String, new: String) -> Result<(), String> {
+pub(crate) fn rename_note(state: State<'_, Backend>, old: String, new: String) -> Result<String, String> {
     state.with_vault(|active| {
-        active.vault.rename(&old, &new).map_err(message)?;
+        let moving = new.contains('/');
+        let (folder, title) = vault::split_location(&new);
+        let title = vault::validate_title(title).map_err(message)?.to_owned();
+        if moving {
+            vault::validate_folder(folder).map_err(message)?;
+        }
+        let current = active.vault.resolve(&old).map_err(message)?;
+        if current.title != title {
+            active.vault.rename(&current.title, &title).map_err(message)?;
+        }
+        if moving {
+            active.vault.move_to(&title, folder).map_err(message)?;
+        }
         active.index.sync_with_vault(&active.vault).map_err(message)?;
-        Ok(())
+        Ok(title)
     })
 }
 

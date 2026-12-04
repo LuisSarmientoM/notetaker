@@ -23,9 +23,21 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Create a note with stdin as content
-    Create { title: String },
-    /// Append stdin to a note, creating it if missing
-    Append { title: String },
+    Create {
+        title: String,
+        /// Vault-relative folder, created if missing (for example `Proyectos/Atlas`)
+        #[arg(long, value_name = "FOLDER", default_value = "")]
+        folder: String,
+    },
+    /// Append stdin to a note in any folder, creating it if missing
+    Append {
+        title: String,
+        /// Folder for the note if it has to be created
+        #[arg(long, value_name = "FOLDER", default_value = "")]
+        folder: String,
+    },
+    /// Move a note to another folder (`""` is the vault root); links keep working
+    Move { title: String, folder: String },
     /// Print a note's content
     Read { title: String },
     /// Full-text search: one `<title>\t<snippet>` line per result
@@ -82,15 +94,17 @@ fn run(cli: Cli) -> Result<(), String> {
     let mut print = |s: &str| out.write_all(s.as_bytes()).map_err(|e| e.to_string());
 
     match cli.command {
-        Command::Create { title } => {
+        Command::Create { title, folder } => {
             vault::validate_title(&title).map_err(|e| e.to_string())?;
+            vault::validate_folder(&folder).map_err(|e| e.to_string())?;
             let content = read_stdin()?;
-            let file = vault.create(&title, &content).map_err(|e| e.to_string())?;
+            let file = vault.create_in(&folder, &title, &content).map_err(|e| e.to_string())?;
             reindex(&vault, &file.title);
-            print(&format!("created: {title}\n"))
+            print(&format!("created: {}\n", location(&file.folder(), title.trim())))
         }
-        Command::Append { title } => {
+        Command::Append { title, folder } => {
             vault::validate_title(&title).map_err(|e| e.to_string())?;
+            vault::validate_folder(&folder).map_err(|e| e.to_string())?;
             let addition = read_stdin()?;
             let (file, verb) = match vault.resolve(&title) {
                 Ok(existing) => {
@@ -99,12 +113,19 @@ fn run(cli: Cli) -> Result<(), String> {
                     (vault.write(&existing.title, &joined).map_err(|e| e.to_string())?, "appended")
                 }
                 Err(vault::Error::NotFound(_)) => {
-                    (vault.create(&title, &addition).map_err(|e| e.to_string())?, "created")
+                    (vault.create_in(&folder, &title, &addition).map_err(|e| e.to_string())?, "created")
                 }
                 Err(err) => return Err(err.to_string()),
             };
             reindex(&vault, &file.title);
             print(&format!("{verb}: {title}\n"))
+        }
+        Command::Move { title, folder } => {
+            let before = vault.resolve(&title).map_err(|e| e.to_string())?;
+            let after = vault.move_to(&before.title, &folder).map_err(|e| e.to_string())?;
+            reindex(&vault, &after.title);
+            print(&format!("moved: {} -> {}\n",
+                location(&before.folder(), &before.title), location(&after.folder(), &after.title)))
         }
         Command::Read { title } => {
             let content = vault.read(&title).map_err(|e| e.to_string())?;
@@ -133,6 +154,10 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+fn location(folder: &str, title: &str) -> String {
+    if folder.is_empty() { title.to_owned() } else { format!("{folder}/{title}") }
 }
 
 /// Opens the index and runs the startup scan so results match the files on disk.

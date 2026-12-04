@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
-export type NoteSummary = { title: string; mtime: number }
+export type NoteSummary = { title: string; folder: string; mtime: number }
 export type SearchResult = { title: string; snippet: string }
 export type TagSummary = { tag: string; count: number }
 export type VaultChange = { changed: string[]; removed: string[] }
@@ -12,8 +12,10 @@ export const api = {
   listNotes: () => invoke<NoteSummary[]>('list_notes'),
   readNote: (title: string) => invoke<string>('read_note', { title }),
   saveNote: (title: string, content: string) => invoke<void>('save_note', { title, content }),
-  createNote: (title: string) => invoke<void>('create_note', { title }),
-  renameNote: (old: string, newTitle: string) => invoke<void>('rename_note', { old, new: newTitle }),
+  /** `location` is a title or `folder/Title`; resolves to the created title. */
+  createNote: (location: string) => invoke<string>('create_note', { location }),
+  /** `newLocation` is a title or `folder/Title`; resolves to the resulting title. */
+  renameNote: (old: string, newLocation: string) => invoke<string>('rename_note', { old, new: newLocation }),
   deleteNote: (title: string) => invoke<void>('delete_note', { title }),
   search: (query: string) => invoke<SearchResult[]>('search', { query }),
   listTags: () => invoke<TagSummary[]>('list_tags'),

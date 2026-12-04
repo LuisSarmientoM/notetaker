@@ -253,3 +253,48 @@ fn usage_errors_exit_2() {
     env.cmd(&["frobnicate"]).assert().code(2).stdout("").stderr(predicate::str::contains("frobnicate"));
     env.cmd(&["create"]).assert().code(2).stdout("");
 }
+
+// --- folders ----------------------------------------------------------------
+
+#[test]
+fn create_with_folder_writes_inside_it() {
+    let env = Env::new();
+    env.cmd(&["create", "Plan", "--folder", "Proyectos/Atlas"]).write_stdin("x").assert()
+        .code(0).stdout("created: Proyectos/Atlas/Plan\n").stderr("");
+    assert!(env.vault.path().join("Proyectos/Atlas/Plan.md").is_file());
+    env.cmd(&["read", "plan"]).assert().code(0).stderr("");
+}
+
+#[test]
+fn create_with_invalid_folder_writes_nothing() {
+    let env = Env::new();
+    env.cmd(&["create", "Plan", "--folder", "../x"]).write_stdin("x").assert()
+        .code(1).stdout("")
+        .stderr("error: invalid folder \"../x\": segment \"..\" cannot start with '.'\n");
+    assert!(env.files().is_empty());
+}
+
+#[test]
+fn append_finds_a_note_in_any_folder() {
+    let env = Env::new();
+    fs::create_dir_all(env.vault.path().join("Diario")).unwrap();
+    write(&env.vault.path().join("Diario/Log.md"), "first");
+    env.cmd(&["append", "log"]).write_stdin("second").assert()
+        .code(0).stdout("appended: log\n").stderr("");
+    assert!(fs::read_to_string(env.vault.path().join("Diario/Log.md")).unwrap().contains("second"));
+    assert_eq!(env.files(), ["Diario"]);
+}
+
+#[test]
+fn move_changes_the_folder_and_keeps_links() {
+    let env = Env::new();
+    write(&env.file("Plan"), "plan body");
+    write(&env.file("Index"), "see [[Plan]]");
+    env.cmd(&["move", "plan", "Archivo"]).assert()
+        .code(0).stdout("moved: Plan -> Archivo/Plan\n").stderr("");
+    assert_eq!(fs::read_to_string(env.vault.path().join("Archivo/Plan.md")).unwrap(), "plan body");
+    env.cmd(&["backlinks", "Plan"]).assert().code(0).stdout("Index\n");
+    env.cmd(&["move", "Plan", ""]).assert().code(0).stdout("moved: Archivo/Plan -> Plan\n");
+    assert!(env.file("Plan").is_file());
+    env.cmd(&["move", "Ghost", "x"]).assert().code(1).stdout("").stderr("error: note \"Ghost\" not found\n");
+}

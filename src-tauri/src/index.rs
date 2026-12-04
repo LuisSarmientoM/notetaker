@@ -8,10 +8,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use vault::{Fingerprint, NoteFile, Vault, title_key};
 
+/// Bump when the schema changes: an index with another version is rebuilt.
+const SCHEMA_VERSION: i64 = 2;
 const SCHEMA: &str = "
+PRAGMA user_version = 2;
 CREATE TABLE notes (
   id     INTEGER PRIMARY KEY,
   title  TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  path   TEXT NOT NULL,
   mtime  INTEGER NOT NULL,
   size   INTEGER NOT NULL
 );
@@ -81,6 +85,8 @@ pub struct Changes {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct NoteSummary {
     pub title: String,
+    /// Vault-relative folder with `/` separators; empty for the root.
+    pub folder: String,
     /// Unix epoch milliseconds for the UI. The index retains nanosecond precision.
     pub mtime: i64,
 }
@@ -147,6 +153,10 @@ impl Index {
                 Self::store(&tx, vault, &file)?;
             }
         } else {
+            let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if version != SCHEMA_VERSION {
+                return Err(Error::InvalidIndex);
+            }
             let required: u64 = tx.query_row(
                 "SELECT count(*) FROM sqlite_schema WHERE (type = 'table' AND name IN ('notes','tags','links','notes_fts')) OR (type = 'index' AND name = 'links_target')", [], |row| row.get(0),
             )?;
@@ -178,10 +188,10 @@ impl Index {
         let title = &file.title;
         let Fingerprint { mtime, size } = file.fingerprint;
         let id: i64 = tx.query_row(
-            "INSERT INTO notes(title, mtime, size) VALUES (?1, ?2, ?3)
-             ON CONFLICT(title) DO UPDATE SET title = excluded.title, mtime = excluded.mtime, size = excluded.size
+            "INSERT INTO notes(title, path, mtime, size) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(title) DO UPDATE SET title = excluded.title, path = excluded.path, mtime = excluded.mtime, size = excluded.size
              RETURNING id",
-            params![title, mtime, size], |row| row.get(0),
+            params![title, file.rel_path(), mtime, size], |row| row.get(0),
         )?;
         tx.execute("DELETE FROM tags WHERE note_id = ?", [id])?;
         tx.execute("DELETE FROM links WHERE source_id = ?", [id])?;
@@ -226,12 +236,12 @@ impl Index {
     pub fn sync_with_vault(&mut self, vault: &Vault) -> Result<Changes, Error> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut previous = {
-            let mut stmt = tx.prepare("SELECT title, mtime, size FROM notes")?;
-            stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, Fingerprint { mtime: row.get(1)?, size: row.get(2)? })))?
+            let mut stmt = tx.prepare("SELECT title, path, mtime, size FROM notes")?;
+            stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, (row.get::<_, String>(1)?, Fingerprint { mtime: row.get(2)?, size: row.get(3)? }))))?
                 .collect::<Result<BTreeMap<_, _>, _>>()?
         };
         let modified: Vec<_> = vault.list()?.into_iter().filter(|file| {
-            previous.remove(&file.title) != Some(file.fingerprint)
+            previous.remove(&file.title) != Some((file.rel_path(), file.fingerprint))
         }).collect();
         let mut changes = Changes::default();
         for (title, _) in previous {
@@ -262,8 +272,12 @@ impl Index {
     }
 
     pub fn list_notes(&self) -> Result<Vec<NoteSummary>, Error> {
-        let mut stmt = self.conn.prepare("SELECT title, mtime FROM notes ORDER BY mtime DESC, title COLLATE NOCASE")?;
-        Ok(stmt.query_map([], |row| Ok(NoteSummary { title: row.get(0)?, mtime: row.get::<_, i64>(1)?.div_euclid(1_000_000) }))?
+        let mut stmt = self.conn.prepare("SELECT title, mtime, path FROM notes ORDER BY mtime DESC, title COLLATE NOCASE")?;
+        Ok(stmt.query_map([], |row| {
+            let path: String = row.get(2)?;
+            let folder = path.rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default();
+            Ok(NoteSummary { title: row.get(0)?, folder, mtime: row.get::<_, i64>(1)?.div_euclid(1_000_000) })
+        })?
             .collect::<Result<_, _>>()?)
     }
 

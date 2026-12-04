@@ -1,0 +1,32 @@
+# Notetaker improvements
+
+Seven improvements over the MVP (`odd/tasks/notetaker-mvp.md`), on branch `feat/improvements` (based on `feat/mvp`).
+Design decisions confirmed by the user are in L2.
+
+## Specs
+
+- S1 (autocomplete): "Autocompletar al escribir [[ (sugiere títulos de notas) y # (sugiere etiquetas que ya usas)"
+- S2 (paste images): "Pegar imágenes: se guardan en attachments/ y se inserta el enlace en la nota."
+- S3 (daily notes): "Sistema de notas diarias con comando cmd + D con nombre día-més-año o organizadas en carpetas año/mes/dia". Decision: `Diario/2026/12/03-12-2026.md` (folders year/month, unique title day-month-year).
+- S4 (search): "Filtros en la búsqueda, por ejemplo tag:proyecto palabra y que la búsqueda sea un popup con flechas para moverse entre los resultados y enter para abrir la nota"
+- S5 (metadata): "Metadatos en la cabecera de cada nota (frontmatter, por ejemplo source: agent y created) para saber qué notas escribió un agente." Decision: "Todas, y no solo frontmatter" → all notes get frontmatter (app: `source: app`, CLI: `source: agent`) plus "Verlo en la UI", "Campo updated", "Registrar quién editó" (`updated_by`).
+- S6 (folders): "Orden por carpetas, el root de las notas va a crecer muy fácil y rápido". Decision: "Nombre único en todo el vault" — `[[Título]]` resolves regardless of folder; titles are unique vault-wide.
+- S7 (sidebar): "minimizar el sidebar"
+
+## Tasks
+
+- [ ] T1 — S6 — inline — backend: recursive vault (folders, hidden dirs skipped), unique titles vault-wide, create in folder, move, index `path`/`folder`, recursive watcher, CLI `--folder`
+- [ ] T2 — S5 — inline — backend: frontmatter parse/merge; app create/save and CLI create/append write `source`, `created`, `updated`, `updated_by`; index `source`; read API returns body + meta
+- [ ] T3 — S4 — inline — backend: search filters `tag:`, `folder:`, `source:` (app and CLI)
+- [ ] T4 — S2, S3 — inline — backend: daily note command, attachment save command, asset protocol scoped to the vault
+- [ ] T5 — S6, S7, S5 — inline — UI: folder tree, collapsible sidebar (Cmd+B), meta line and agent badge, create/move with `carpeta/Título`
+- [ ] T6 — S4 — inline — UI: Cmd+K search popup with arrows/Enter/Escape and filters
+- [ ] T7 — S1 — inline — UI: `[[` and `#` autocomplete (vitest for the pure trigger logic)
+- [ ] T8 — S2, S3 — inline — UI: paste images, preview resolves attachments, Cmd+D
+- [ ] T9 — all — inline — skill/docs update, full checks, verification
+
+## Log
+
+- L1 (user, 2026-12-03): "Mejoras:\n1. Autocompletar al escribir [[ (sugiere títulos de notas) y # (sugiere etiquetas que ya usas)\n2. Pegar imágenes: se guardan en attachments/ y se inserta el enlace en la nota.\n3. Sistema de notas diarias con comando cmd + D con nombre día-més-año o organizadas en carpetas año/mes/dia\n4. Filtros en la búsqueda, por ejemplo tag:proyecto palabra y que la búsqueda sea un popup con flechas para moverse entre los resultados y enter para abrir la nota\n5.  Metadatos en la cabecera de cada nota (frontmatter, por ejemplo source: agent y created) para saber qué notas escribió un agente.\n6. Orden por carpetas, el root de las notas va a crecer muy fácil y rápido\n7. minimizar el sidebar"
+- L2 (user decisions): links → "Nombre único en todo el vault (Recomendado)"; daily → "Diario/2026/12/03-12-2026.md (Recomendado)"; frontmatter → "Todas, y no solo frontmatter", then selected "Verlo en la UI, Campo updated, Registrar quién editó".
+- L3: Preview table fix committed on feat/mvp as 52f0805 before branching.

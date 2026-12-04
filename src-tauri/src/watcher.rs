@@ -33,8 +33,15 @@ pub fn watch(
             Err(err) => eprintln!("vault watcher error: {err}"),
         }
     })?;
-    watcher.watcher().watch(root, RecursiveMode::NonRecursive)?;
+    watcher.watcher().watch(root, RecursiveMode::Recursive)?;
     Ok(watcher)
+}
+
+/// A visible path inside the vault that is (or was) a directory.
+fn maybe_folder(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else { return false };
+    let visible = rel.components().all(|part| part.as_os_str().to_str().is_some_and(|name| !name.starts_with('.')));
+    visible && !rel.as_os_str().is_empty() && (path.is_dir() || rel.extension().is_none())
 }
 
 pub fn reindex_paths(
@@ -44,16 +51,27 @@ pub fn reindex_paths(
     paths: &[PathBuf],
 ) -> Result<Changes, Error> {
     let root = vault.path().canonicalize()?;
-    let mut titles: BTreeSet<_> = paths.iter().filter_map(|path| {
-        vault.event_title(path).or_else(|| {
-            // Some backends emit a canonical root even when the caller used an alias.
-            if path.parent()?.canonicalize().ok()? == root {
-                vault.event_title(&vault.path().join(path.file_name()?))
-            } else {
-                None
-            }
-        })
-    }).collect();
+    // Some backends emit a canonical root even when the caller used an alias.
+    let rebase = |path: &PathBuf| -> Option<PathBuf> {
+        if path.starts_with(vault.path()) {
+            Some(path.clone())
+        } else {
+            Some(vault.path().join(path.strip_prefix(&root).ok()?))
+        }
+    };
+    let mut titles = BTreeSet::new();
+    let mut folder_event = false;
+    for path in paths.iter().filter_map(rebase) {
+        if let Some(title) = vault.event_title(&path) {
+            titles.insert(title);
+        } else if maybe_folder(vault.path(), &path) {
+            folder_event = true;
+        }
+    }
+    if folder_event {
+        // A folder rename or delete may report only directory paths: rescan.
+        return index.sync_with_vault(vault);
+    }
     let mut changes = Changes::default();
     if titles.is_empty() {
         return Ok(changes);

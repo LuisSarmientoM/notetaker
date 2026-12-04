@@ -9,6 +9,7 @@ use std::time::UNIX_EPOCH;
 pub enum Error {
     EmptyTitle,
     InvalidTitle { title: String, reason: String },
+    InvalidFolder { folder: String, reason: String },
     AlreadyExists(String),
     NotFound(String),
     Io(io::Error),
@@ -19,6 +20,7 @@ impl fmt::Display for Error {
         match self {
             Self::EmptyTitle => f.write_str("title cannot be empty"),
             Self::InvalidTitle { title, reason } => write!(f, "invalid title {title:?}: {reason}"),
+            Self::InvalidFolder { folder, reason } => write!(f, "invalid folder {folder:?}: {reason}"),
             Self::AlreadyExists(title) => write!(f, "a note titled {title:?} already exists"),
             Self::NotFound(title) => write!(f, "note {title:?} not found"),
             Self::Io(err) => err.fmt(f),
@@ -54,6 +56,36 @@ pub fn validate_title(title: &str) -> Result<&str, Error> {
     Ok(title)
 }
 
+/// Normalizes a vault-relative folder (`a/b`, `""` for the root). Each segment
+/// follows the title rules, so a folder can never escape the vault.
+pub fn validate_folder(folder: &str) -> Result<String, Error> {
+    let invalid = |reason: String| Error::InvalidFolder { folder: folder.to_owned(), reason };
+    let trimmed = folder.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let mut segments = Vec::new();
+    for segment in trimmed.split('/') {
+        let segment = segment.trim();
+        if segment.is_empty() {
+            return Err(invalid("empty segment".into()));
+        }
+        match validate_title(segment) {
+            Ok(segment) => segments.push(segment),
+            Err(Error::InvalidTitle { reason, .. }) if reason.starts_with("cannot start") =>
+                return Err(invalid(format!("segment {segment:?} {reason}"))),
+            Err(Error::InvalidTitle { reason, .. }) => return Err(invalid(reason)),
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(segments.join("/"))
+}
+
+/// Splits `folder/sub/Title` into its folder and title.
+pub fn split_location(location: &str) -> (&str, &str) {
+    location.trim().rsplit_once('/').unwrap_or(("", location))
+}
+
 pub(crate) fn title_key(title: &str) -> String {
     title.to_lowercase()
 }
@@ -67,18 +99,38 @@ pub struct Fingerprint {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NoteFile {
     pub title: String,
+    /// Vault-relative path of the Markdown file.
+    pub path: PathBuf,
     pub fingerprint: Fingerprint,
 }
 
 impl NoteFile {
-    fn from_metadata(title: String, metadata: fs::Metadata) -> io::Result<Self> {
+    /// Vault-relative folder with `/` separators; empty for the root.
+    pub fn folder(&self) -> String {
+        self.path.parent().map(slash_path).unwrap_or_default()
+    }
+
+    /// Vault-relative path with `/` separators.
+    pub fn rel_path(&self) -> String {
+        slash_path(&self.path)
+    }
+
+    fn from_metadata(title: String, path: PathBuf, metadata: fs::Metadata) -> io::Result<Self> {
         let nanos = match metadata.modified()?.duration_since(UNIX_EPOCH) {
             Ok(d) => d.as_nanos() as i128,
             Err(e) => -(e.duration().as_nanos() as i128),
         };
         let mtime = i64::try_from(nanos).map_err(io::Error::other)?;
-        Ok(Self { title, fingerprint: Fingerprint { mtime, size: metadata.len() } })
+        Ok(Self { title, path, fingerprint: Fingerprint { mtime, size: metadata.len() } })
     }
+}
+
+fn slash_path(path: &Path) -> String {
+    path.components().filter_map(|part| part.as_os_str().to_str()).collect::<Vec<_>>().join("/")
+}
+
+fn file_name(title: &str) -> String {
+    format!("{title}.md")
 }
 
 #[derive(Clone, Debug)]
@@ -93,38 +145,67 @@ impl Vault {
 
     pub fn path(&self) -> &Path { &self.path }
 
-    fn note_path(&self, title: &str) -> PathBuf {
-        self.path.join(format!("{title}.md"))
+    fn absolute(&self, rel: &Path) -> PathBuf {
+        self.path.join(rel)
+    }
+
+    /// Maps a filesystem path to a note title and vault-relative path, if the
+    /// vault could have created that file there.
+    pub(crate) fn event_note(&self, path: &Path) -> Option<(String, PathBuf)> {
+        let rel = path.strip_prefix(&self.path).ok()?;
+        if rel.extension()? != "md" {
+            return None;
+        }
+        let title = rel.file_stem()?.to_str()?;
+        if validate_title(title).ok()? != title {
+            return None;
+        }
+        let folder = rel.parent().map(slash_path).unwrap_or_default();
+        if validate_folder(&folder).ok()? != folder {
+            return None;
+        }
+        Some((title.to_owned(), rel.to_owned()))
     }
 
     pub(crate) fn event_title(&self, path: &Path) -> Option<String> {
-        if path.parent()? != self.path || path.extension()? != "md" {
-            return None;
-        }
-        let title = path.file_stem()?.to_str()?;
-        // Only filenames that the vault could create are notes.
-        (validate_title(title).ok()? == title).then(|| title.to_owned())
+        self.event_note(path).map(|(title, _)| title)
     }
 
-    pub(crate) fn file_at(&self, title: &str) -> Result<Option<NoteFile>, Error> {
-        match fs::symlink_metadata(self.note_path(title)) {
-            Ok(metadata) if metadata.is_file() => Ok(Some(NoteFile::from_metadata(title.to_owned(), metadata)?)),
+    fn file_at(&self, title: &str, rel: &Path) -> Result<Option<NoteFile>, Error> {
+        match fs::symlink_metadata(self.absolute(rel)) {
+            Ok(metadata) if metadata.is_file() =>
+                Ok(Some(NoteFile::from_metadata(title.to_owned(), rel.to_owned(), metadata)?)),
             Ok(_) => Ok(None),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err.into()),
         }
     }
 
+    /// Every note at any depth, skipping hidden folders and symlinked folders.
+    /// When two files share a title, the first vault-relative path wins.
     pub fn list(&self) -> Result<Vec<NoteFile>, Error> {
-        let mut notes = Vec::new();
-        for entry in fs::read_dir(&self.path)? {
-            let path = entry?.path();
-            if let Some(title) = self.event_title(&path)
-                && let Some(note) = self.file_at(&title)?
-            {
-                notes.push(note);
+        let mut found = Vec::new();
+        let mut pending = vec![self.path.clone()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(&dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
+                    let hidden = entry.file_name().to_str().is_none_or(|name| name.starts_with('.'));
+                    if !hidden {
+                        pending.push(path);
+                    }
+                } else if let Some((title, rel)) = self.event_note(&path)
+                    && let Some(note) = self.file_at(&title, &rel)?
+                {
+                    found.push(note);
+                }
             }
         }
+        found.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        let mut seen = std::collections::HashSet::new();
+        let mut notes: Vec<_> = found.into_iter().filter(|note| seen.insert(title_key(&note.title))).collect();
         notes.sort_unstable_by(|a, b| a.title.cmp(&b.title));
         Ok(notes)
     }
@@ -140,7 +221,7 @@ impl Vault {
     }
 
     pub(crate) fn read_file(&self, file: &NoteFile) -> Result<String, Error> {
-        Ok(fs::read_to_string(self.note_path(&file.title))?)
+        Ok(fs::read_to_string(self.absolute(&file.path))?)
     }
 
     pub fn read(&self, title: &str) -> Result<String, Error> {
@@ -148,11 +229,22 @@ impl Vault {
     }
 
     pub fn create(&self, title: &str, content: &str) -> Result<NoteFile, Error> {
+        self.create_in("", title, content)
+    }
+
+    /// Creates a note in a vault-relative folder, creating the folder if needed.
+    pub fn create_in(&self, folder: &str, title: &str, content: &str) -> Result<NoteFile, Error> {
         let title = validate_title(title)?;
+        let folder = validate_folder(folder)?;
         if self.lookup(title)?.is_some() {
             return Err(Error::AlreadyExists(title.to_owned()));
         }
-        let metadata = atomic::write(&self.note_path(title), content.as_bytes(), false)
+        let rel = Path::new(&folder).join(file_name(title));
+        let path = self.absolute(&rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let metadata = atomic::write(&path, content.as_bytes(), false)
             .map_err(|err| {
                 if err.kind() == io::ErrorKind::AlreadyExists {
                     Error::AlreadyExists(title.to_owned())
@@ -160,23 +252,44 @@ impl Vault {
                     err.into()
                 }
             })?;
-        Ok(NoteFile::from_metadata(title.to_owned(), metadata)?)
+        Ok(NoteFile::from_metadata(title.to_owned(), rel, metadata)?)
     }
 
     pub fn write(&self, title: &str, content: &str) -> Result<NoteFile, Error> {
         let file = self.resolve(title)?;
-        self.write_file(file.title, content)
+        self.write_file(file.title, file.path, content)
     }
 
-    fn write_file(&self, title: String, content: &str) -> Result<NoteFile, Error> {
-        let metadata = atomic::write(&self.note_path(&title), content.as_bytes(), true)?;
-        Ok(NoteFile::from_metadata(title, metadata)?)
+    fn write_file(&self, title: String, rel: PathBuf, content: &str) -> Result<NoteFile, Error> {
+        let metadata = atomic::write(&self.absolute(&rel), content.as_bytes(), true)?;
+        Ok(NoteFile::from_metadata(title, rel, metadata)?)
     }
 
     pub fn delete(&self, title: &str) -> Result<NoteFile, Error> {
         let file = self.resolve(title)?;
-        fs::remove_file(self.note_path(&file.title))?;
+        fs::remove_file(self.absolute(&file.path))?;
         Ok(file)
+    }
+
+    /// Moves a note to another vault-relative folder. Links are unaffected
+    /// because titles are unique across the vault.
+    pub fn move_to(&self, title: &str, folder: &str) -> Result<NoteFile, Error> {
+        let file = self.resolve(title)?;
+        let folder = validate_folder(folder)?;
+        let rel = Path::new(&folder).join(file_name(&file.title));
+        if rel == file.path {
+            return Ok(file);
+        }
+        let target = self.absolute(&rel);
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(Error::AlreadyExists(file.title));
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(self.absolute(&file.path), &target)?;
+        let metadata = fs::symlink_metadata(&target)?;
+        Ok(NoteFile::from_metadata(file.title, rel, metadata)?)
     }
 
     pub fn rename(&self, old: &str, new: &str) -> Result<(), Error> {
@@ -190,18 +303,23 @@ impl Vault {
             return Err(Error::AlreadyExists(new.to_owned()));
         }
 
+        let renamed = file.path.with_file_name(file_name(new));
         // Read before changing any file so an unreadable note cannot cause a partial rename.
         let mut rewrites = Vec::new();
         for note in notes {
             let content = self.read_file(&note)?;
             if let Some(rewritten) = parser::rewrite_links(&content, &file.title, new) {
-                let title = if note.title == file.title { new.to_owned() } else { note.title };
-                rewrites.push((title, rewritten));
+                let (title, rel) = if note.title == file.title {
+                    (new.to_owned(), renamed.clone())
+                } else {
+                    (note.title, note.path)
+                };
+                rewrites.push((title, rel, rewritten));
             }
         }
-        fs::rename(self.note_path(&file.title), self.note_path(new))?;
-        for (title, content) in rewrites {
-            self.write_file(title, &content)?;
+        fs::rename(self.absolute(&file.path), self.absolute(&renamed))?;
+        for (title, rel, content) in rewrites {
+            self.write_file(title, rel, &content)?;
         }
         Ok(())
     }
