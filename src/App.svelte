@@ -17,6 +17,9 @@
   let saveError = $state('')
   let saving = $state(false)
   let preview = $state(false)
+  const sidebarStorageKey = 'notetaker:sidebar-collapsed'
+  let sidebarCollapsed = $state(readSidebarCollapsed())
+  let expandSidebarButton = $state<HTMLButtonElement>()
   let query = $state('')
   let selectedTag = $state<string | null>(null)
   let searchInput = $state<HTMLInputElement | null>(null)
@@ -30,10 +33,23 @@
   let references = $state<string[]>([])
 
   const activeTitle = $derived($activeNote?.title ?? null)
-  const knownTitles = $derived(new Set($notes.map(({ title }) => titleKey(title))))
-  const items = $derived((query.trim() ? matchingSearch : $notes)
-    .filter(({ title }) => !matchingTag || matchingTag.has(titleKey(title))))
+  const notesByTitle = $derived(new Map($notes.map((note) => [titleKey(note.title), note])))
+  const knownTitles = $derived(new Set(notesByTitle.keys()))
+  const items = $derived((query.trim() ? matchingSearch.map((result) => {
+    const summary = notesByTitle.get(titleKey(result.title))
+    return { ...result, folder: summary?.folder ?? '', source: summary?.source ?? null }
+  }) : $notes).filter(({ title }) => !matchingTag || matchingTag.has(titleKey(title))))
   const dirty = $derived($activeNote !== null && $activeNote.content !== $activeNote.savedContent)
+  const metaDate = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' })
+  const metaLine = $derived.by(() => {
+    if (!$activeNote) return ''
+    const { folder, meta } = $activeNote
+    return [
+      folder,
+      meta.created && datedMeta('Creada', meta.source, meta.created),
+      meta.updated && datedMeta('Editada', meta.updated_by, meta.updated),
+    ].filter(Boolean).join(' · ')
+  })
 
   let destroyed = false
   let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -41,6 +57,28 @@
   let reloadId = 0
   let editVersion = 0
   let deferredReload = false
+
+  function datedMeta(label: string, author: string | null, date: string) {
+    const name = author === 'agent' ? 'agente' : author === 'app' ? 'app' : null
+    return `${label}${name ? ` por ${name}` : ''} el ${metaDate.format(new Date(date))}`
+  }
+
+  function readSidebarCollapsed() {
+    try { return localStorage.getItem(sidebarStorageKey) === 'true' } catch { return false }
+  }
+
+  async function setSidebarCollapsed(collapsed: boolean) {
+    const restoreFocus = collapsed
+      ? Boolean(document.activeElement?.closest('#notes-sidebar'))
+      : document.activeElement === expandSidebarButton
+    sidebarCollapsed = collapsed
+    try { localStorage.setItem(sidebarStorageKey, String(collapsed)) } catch { /* Storage is optional. */ }
+    await tick()
+    if (restoreFocus) {
+      if (collapsed) expandSidebarButton?.focus()
+      else document.getElementById('collapse-sidebar')?.focus()
+    }
+  }
 
   function describe(problem: unknown) {
     return problem instanceof Error ? problem.message : String(problem)
@@ -162,8 +200,9 @@
     saving = true
     try {
       await write
+      const updated = new Date().toISOString()
       activeNote.update((current) => current?.title === note.title
-        ? { ...current, savedContent: note.content }
+        ? { ...current, savedContent: note.content, meta: { ...current.meta, updated, updated_by: 'app' } }
         : current)
       saveError = ''
       refresh()
@@ -207,12 +246,14 @@
     })
   }
 
-  async function startNew() {
+  async function startNew(folder?: string) {
     if (busy) return
-    if (!creating) newTitle = ''
+    if (folder) newTitle = `${folder}/`
+    else if (!creating) newTitle = ''
     creating = true
     await tick()
     newTitleInput?.focus()
+    if (folder) newTitleInput?.setSelectionRange(newTitle.length, newTitle.length)
   }
 
   function createNote(event: SubmitEvent) {
@@ -264,7 +305,9 @@
       && version === editVersion && get(activeNote) === note && !pendingSave
     try {
       const doc = await api.readNote(note.title)
-      if (stillCurrent() && (doc.body !== note.content || doc.meta.updated !== note.meta.updated)) {
+      if (stillCurrent() && (doc.body !== note.content || doc.folder !== note.folder
+        || doc.meta.source !== note.meta.source || doc.meta.created !== note.meta.created
+        || doc.meta.updated !== note.meta.updated || doc.meta.updated_by !== note.meta.updated_by)) {
         activeNote.set({ ...note, folder: doc.folder, meta: doc.meta, content: doc.body, savedContent: doc.body })
       }
     } catch (problem) {
@@ -283,12 +326,15 @@
   function shortcuts(event: KeyboardEvent) {
     if (vault === null || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
     const key = event.key.toLowerCase()
-    if (key !== 'n' && key !== 'k' && key !== 'e') return
+    if (key !== 'n' && key !== 'k' && key !== 'e' && key !== 'b') return
     event.preventDefault()
     event.stopPropagation()
     if (key === 'n') void startNew()
-    else if (key === 'k') searchInput?.focus()
-    else if (activeTitle && !busy) preview = !preview
+    else if (key === 'b') void setSidebarCollapsed(!sidebarCollapsed)
+    else if (key === 'k') {
+      if (sidebarCollapsed) void setSidebarCollapsed(false).then(() => searchInput?.focus())
+      else searchInput?.focus()
+    } else if (activeTitle && !busy) preview = !preview
   }
 </script>
 
@@ -308,14 +354,22 @@
     </div>
   </main>
 {:else}
-  <div class="workspace">
-    <Sidebar {items} tags={$tags} {activeTitle} {selectedTag} bind:query bind:searchInput
-      onNew={startNew} onSelect={selectNote} onFilter={filterTag} />
+  <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
+    <Sidebar {items} tags={$tags} {activeTitle} activeFolder={$activeNote?.folder ?? ''} {selectedTag}
+      collapsed={sidebarCollapsed} bind:query bind:searchInput
+      onNew={startNew} onSelect={selectNote} onFilter={filterTag} onCollapse={() => setSidebarCollapsed(true)} />
     <main class="reading-pane">
-      {#if $activeNote}
+      {#if $activeNote || sidebarCollapsed}
         <div class="note-controls">
-          <span role="status">{saving ? 'Guardando…' : dirty ? 'Sin guardar' : 'Guardado'}</span>
-          <button type="button" class="link" onclick={() => { preview = !preview }} aria-pressed={preview} disabled={busy}>Vista previa</button>
+          {#if sidebarCollapsed}
+            <button type="button" class="link expand-sidebar" bind:this={expandSidebarButton} onclick={() => setSidebarCollapsed(false)}
+              aria-label="Mostrar barra lateral" title="Mostrar barra lateral (⌘/Ctrl+B)"
+              aria-controls="notes-sidebar" aria-expanded="false">»</button>
+          {/if}
+          {#if $activeNote}
+            <span role="status">{saving ? 'Guardando…' : dirty ? 'Sin guardar' : 'Guardado'}</span>
+            <button type="button" class="link" onclick={() => { preview = !preview }} aria-pressed={preview} disabled={busy}>Vista previa</button>
+          {/if}
         </div>
       {/if}
       <div class="column">
@@ -324,7 +378,7 @@
           <form class="create" onsubmit={createNote}>
             <label for="new-title">Nueva nota</label>
             <div>
-              <input id="new-title" bind:this={newTitleInput} bind:value={newTitle} disabled={busy} placeholder="Título" />
+              <input id="new-title" bind:this={newTitleInput} bind:value={newTitle} disabled={busy} placeholder="Título o carpeta/Título" />
               <button class="accent" type="submit" disabled={busy}>Crear</button>
               <button class="link" type="button" onclick={() => { creating = false }} disabled={busy}>Cancelar</button>
             </div>
@@ -334,8 +388,10 @@
           {#key $activeNote.title}
             <form onsubmit={renameNote}>
               <h1 class="visually-hidden">{$activeNote.title}</h1>
-              <input class="title" aria-label="Título de la nota" bind:value={draftTitle} readonly={busy} />
+              <input class="title" aria-label="Título de la nota" bind:value={draftTitle} readonly={busy}
+                title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
             </form>
+            {#if metaLine}<p class="note-meta">{metaLine}</p>{/if}
             {#if preview}
               <Preview content={$activeNote.content} titles={knownTitles} onNote={(title) => selectNote(title, true)} onTag={filterTag} onError={showError} />
             {:else}
@@ -356,12 +412,15 @@
   .welcome h1 { margin: 0; font-size: 2.5rem; }
   .welcome p, .empty { color: var(--text-muted); }
   .workspace { display: grid; grid-template-columns: clamp(11rem, 24vw, 17rem) minmax(0, 1fr); height: 100dvh; }
+  .workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
   .reading-pane { position: relative; overflow: auto; }
   .note-controls {
     display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center;
     gap: 1.25rem; padding: 1.15rem 1.5rem 0; color: var(--text-muted); font-size: 0.9rem;
   }
+  .expand-sidebar { margin-inline-end: auto; }
   .column { max-width: 720px; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); box-sizing: content-box; }
+  .note-meta { margin: -0.65rem 0 1rem; color: var(--text-muted); font-size: 0.82rem; overflow-wrap: anywhere; }
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;

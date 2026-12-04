@@ -1,34 +1,84 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import type { TagSummary } from '../lib/api'
-  import { titleKey } from '../lib/stores'
+  import { buildNoteTree, folderAncestors, type TreeNote } from '../lib/tree'
+  import FolderTree from './FolderTree.svelte'
 
   let {
     items,
     tags,
     activeTitle,
+    activeFolder,
     selectedTag,
+    collapsed,
     query = $bindable(''),
     searchInput = $bindable(null),
     onNew,
     onSelect,
     onFilter,
+    onCollapse,
   }: {
-    items: { title: string; snippet?: string }[]
+    items: TreeNote[]
     tags: TagSummary[]
     activeTitle: string | null
+    activeFolder: string
     selectedTag: string | null
+    collapsed: boolean
     query?: string
     searchInput?: HTMLInputElement | null
-    onNew: () => void
+    onNew: (folder?: string) => void
     onSelect: (title: string) => void
     onFilter: (tag: string | null) => void
+    onCollapse: () => void
   } = $props()
+
+  const storageKey = 'notetaker:collapsed-folders'
+  let collapsedFolders = $state(readCollapsedFolders())
+  // Keep search ranking and snippets; use the tree for the note list and tag filters.
+  const tree = $derived(query.trim() ? { folders: [], notes: items } : buildNoteTree(items))
+
+  function readCollapsedFolders(): Set<string> {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
+      return new Set(Array.isArray(value) ? value.filter((path): path is string => typeof path === 'string') : [])
+    } catch {
+      return new Set()
+    }
+  }
+
+  function toggleFolder(path: string) {
+    const next = new Set(collapsedFolders)
+    if (!next.delete(path)) next.add(path)
+    collapsedFolders = next
+  }
+
+  $effect(() => {
+    if (activeTitle === null) return
+    const ancestors = folderAncestors(activeFolder)
+    // Reopen on navigation, not when the user manually collapses the current folder.
+    untrack(() => {
+      if (ancestors.some((path) => collapsedFolders.has(path))) {
+        const next = new Set(collapsedFolders)
+        for (const path of ancestors) next.delete(path)
+        collapsedFolders = next
+      }
+    })
+  })
+
+  $effect(() => {
+    const paths = [...collapsedFolders]
+    try { localStorage.setItem(storageKey, JSON.stringify(paths)) } catch { /* Storage is optional. */ }
+  })
 </script>
 
-<aside aria-label="Notas">
+<aside id="notes-sidebar" aria-label="Notas" hidden={collapsed}>
   <header>
     <strong>Notetaker</strong>
-    <button class="new" type="button" onclick={onNew} aria-label="Nueva nota" title="Nueva nota">+</button>
+    <div class="header-actions">
+      <button class="new" type="button" onclick={() => onNew()} aria-label="Nueva nota" title="Nueva nota">+</button>
+      <button id="collapse-sidebar" class="collapse" type="button" onclick={onCollapse} aria-label="Ocultar barra lateral"
+        title="Ocultar barra lateral (⌘/Ctrl+B)" aria-controls="notes-sidebar" aria-expanded="true">«</button>
+    </div>
   </header>
   <label class="search">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -47,17 +97,7 @@
     {#if items.length === 0}
       <p>Sin notas</p>
     {:else}
-      <ul>
-        {#each items as item (item.title)}
-          {@const active = activeTitle !== null && titleKey(item.title) === titleKey(activeTitle)}
-          <li>
-            <button type="button" class:active aria-current={active ? 'true' : undefined} onclick={() => onSelect(item.title)}>
-              <span class="item-title">{item.title}</span>
-              {#if item.snippet}<span class="snippet">{item.snippet}</span>{/if}
-            </button>
-          </li>
-        {/each}
-      </ul>
+      <FolderTree {tree} {collapsedFolders} {activeTitle} onToggle={toggleFolder} {onNew} {onSelect} />
     {/if}
   </section>
   <section aria-labelledby="tags-label">
@@ -84,9 +124,12 @@
     padding: 1.15rem 0.75rem;
     overflow: auto;
   }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 0 0.35rem; }
+  header { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; justify-content: space-between; padding: 0 0.35rem; }
   strong { font-size: 1.15rem; }
+  .header-actions { display: flex; gap: 0.35rem; }
   button { background: transparent; border: 0; border-radius: 0.4rem; }
+  .collapse { width: 2rem; color: var(--text-muted); }
+  .collapse:hover { background: var(--bg-input); }
   .new {
     background: var(--accent);
     color: var(--bg-input);
@@ -123,8 +166,7 @@
   li button:hover:not(.active), .clear:hover { background: var(--bg-input); }
   .active { background: var(--bg-active); }
   .clear { color: var(--text-muted); margin: 0 0.35rem 0.35rem; overflow-wrap: anywhere; }
-  .item-title, .snippet { display: block; overflow-wrap: anywhere; }
-  .snippet, p { color: var(--text-muted); font-size: 0.82rem; }
-  p { margin: 0.45rem 0.65rem; }
+  .item-title { display: block; overflow-wrap: anywhere; }
+  p { margin: 0.45rem 0.65rem; color: var(--text-muted); font-size: 0.82rem; }
   li button.tag { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--text-muted); }
 </style>
