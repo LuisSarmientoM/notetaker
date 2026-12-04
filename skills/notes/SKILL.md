@@ -9,7 +9,7 @@ The user's notes are Markdown files managed by the `notes` CLI. Use only this CL
 
 ## Before writing
 
-1. Run `notes search "<topic>"` to find an existing note on the same topic.
+1. Run `notes search "<topic>"` to find an existing note on the same topic. Narrow it with filters: `tag:proyecto`, `folder:Diario`, `source:agent` (filters alone list matching notes).
 2. Run `notes tags` and reuse existing tags instead of inventing new ones.
 
 ## Writing
