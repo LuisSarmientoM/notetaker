@@ -23,7 +23,7 @@ Design decisions confirmed by the user are in L2.
 - [x] T6 — S4 — inline — UI: Cmd+K search popup with arrows/Enter/Escape and filters — commit 4cffda9 (GUI check pending)
 - [x] T7 — S1 — inline — UI: `[[` and `#` autocomplete (vitest for the pure trigger logic) — commit 37b242f (GUI check pending)
 - [x] T8 — S2, S3 — inline — UI: paste images, preview resolves attachments, Cmd+D — commit 93854e9 (GUI check pending)
-- [ ] T9 — all — inline — skill/docs update, full checks, verification
+- [x] T9 — all — inline — skill/docs update, full checks, verification — commits f289ef7, 18a5e3b, 8f07e19
 
 ## Log
 
@@ -34,3 +34,4 @@ Design decisions confirmed by the user are in L2.
 - L5: T3/T4/T5 workers done. Full suite 63 Rust tests green, clippy clean, svelte-check clean. Known: asset scope is not revoked for a previous vault when switching vaults in one process (Tauri forbid is permanent; restart clears it).
 - L6: T6 4cffda9, T7 37b242f (vitest added, 30 tests), T8 93854e9 (66 vitest tests), skill docs f289ef7. npm run build OK (bundle >500 kB warning), svelte-check 0/0, 63 Rust tests. Independent verification launched for Risk items 1, 2, 3.
 - L7: Independent verify (Risk 1-3) FAIL: (a) create_in/move_to follow symlinked folders and write outside the vault; (b) frontmatter stamping rewrites mixed LF/CRLF unknown lines; (c) `notes append --folder` silently ignored when the note exists elsewhere; (d) static: rename_note renames before moving (partial on move failure). Also: asset scope not revoked on vault switch; preview keeps unresolved relative img src. S1-S4, S7 unverifiable without GUI. Fix worker launched for (a)-(d) + skill wording.
+- L8: Verifier findings fixed in 18a5e3b (symlink folder refusal, byte-preserving frontmatter, append --folder mismatch error, relocate preflight). Native review lineage review-d4e201aa2760db0a (base 458a2d4, tier high, lenses risk+reliability) required a correction: R1-001/R1-002 intermediate old-name path in relocate; fixed in 8f07e19 (single rename to the final path, 34 diff lines of a 40-line plan); targeted validator approved; acknowledgement burned. Advisory R3-001 describes the pre-correction code and is covered by relocate_moves_straight_to_the_final_name. Final: 75 Rust tests, 66 vitest, clippy/svelte-check clean, build OK. Pending: human GUI checks for S1-S4, S7; reinstall of the `notes` CLI binary (installed copy predates these changes); asset scope not revoked on in-process vault switch.
