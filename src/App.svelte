@@ -20,6 +20,8 @@
   let preview = $state(false)
   const sidebarStorageKey = 'notetaker:sidebar-collapsed'
   let sidebarCollapsed = $state(readSidebarCollapsed())
+  const detailsStorageKey = 'notetaker:note-details-visible'
+  let detailsVisible = $state(readDetailsVisible())
   let expandSidebarButton = $state<HTMLButtonElement>()
   let searchQuery = $state<string | null>(null)
   let searchReturnFocus: HTMLElement | null = null
@@ -71,6 +73,15 @@
       if (collapsed) expandSidebarButton?.focus()
       else document.getElementById('collapse-sidebar')?.focus()
     }
+  }
+
+  function readDetailsVisible() {
+    try { return localStorage.getItem(detailsStorageKey) === 'true' } catch { return false }
+  }
+
+  function toggleDetails() {
+    detailsVisible = !detailsVisible
+    try { localStorage.setItem(detailsStorageKey, String(detailsVisible)) } catch { /* Storage is optional. */ }
   }
 
   function describe(problem: unknown) {
@@ -366,6 +377,15 @@
           {/if}
           {#if $activeNote}
             <span role="status">{saving ? 'Guardando…' : dirty ? 'Sin guardar' : 'Guardado'}</span>
+            {#if metaLine}
+              <button type="button" class="link details-toggle" onclick={toggleDetails} aria-label="Detalles" title="Detalles"
+                aria-pressed={detailsVisible} aria-controls="note-meta">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 11v6m0-10v2" />
+                </svg>
+              </button>
+            {/if}
             <button type="button" class="link" onclick={() => { preview = !preview }} aria-pressed={preview} disabled={busy}>Vista previa</button>
           {/if}
         </div>
@@ -389,7 +409,7 @@
               <input class="title" aria-label="Título de la nota" bind:value={draftTitle} readonly={busy}
                 title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
             </form>
-            {#if metaLine}<p class="note-meta">{metaLine}</p>{/if}
+            {#if metaLine}<p id="note-meta" class="note-meta" hidden={!detailsVisible}>{metaLine}</p>{/if}
             {#if preview}
               <Preview content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
                 onNote={(title) => selectNote(title, true)} onTag={searchTag} onError={showError} />
@@ -422,6 +442,8 @@
     gap: 1.25rem; padding: 1.15rem 1.5rem 0; color: var(--text-muted); font-size: 0.9rem;
   }
   .expand-sidebar { margin-inline-end: auto; }
+  .details-toggle { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; }
+  .details-toggle[aria-pressed="true"] { background: var(--bg-input); }
   .column { max-width: 720px; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); box-sizing: content-box; }
   .note-meta { margin: -0.65rem 0 1rem; color: var(--text-muted); font-size: 0.82rem; overflow-wrap: anywhere; }
   .visually-hidden {

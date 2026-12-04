@@ -116,21 +116,27 @@
     padding: 1.15rem 0.75rem;
     overflow: auto;
   }
-  header { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; justify-content: space-between; padding: 0 0.35rem; }
-  strong { font-size: 1.15rem; }
-  .header-actions { display: flex; gap: 0.35rem; }
+  header { display: flex; flex-wrap: nowrap; gap: 0.25rem; align-items: center; }
+  strong {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 1.15rem;
+  }
+  .header-actions { display: flex; flex: none; gap: 0.25rem; }
   button { background: transparent; border: 0; border-radius: 0.4rem; }
-  .collapse { width: 2rem; color: var(--text-muted); }
-  .daily { padding-inline: 0.45rem; color: var(--text-muted); font-size: 0.85rem; }
+  .header-actions button {
+    display: grid; place-items: center; width: 1.5rem; height: 1.5rem; padding: 0;
+    color: var(--text-muted); line-height: 1; white-space: nowrap;
+  }
   .collapse:hover, .daily:hover { background: var(--bg-input); }
-  .new {
+  .header-actions .daily { font-size: 0.75rem; }
+  .header-actions .new {
     background: var(--accent);
     color: var(--bg-input);
-    width: 2rem;
-    height: 2rem;
     font-size: 1.35rem;
-    line-height: 1;
     font-weight: 600;
+  }
+  @media (max-width: 34rem) {
+    aside { padding-inline: 0.375rem; }
   }
   .search {
     display: flex;
