@@ -1,1 +1,154 @@
-fn main() {}
+//! `notes`: agent CLI over the Notetaker vault (PLAN section 9).
+//!
+//! Note content is always read from stdin. Every write goes through `vault`
+//! (title validation + atomic write) and then reindexes that note.
+
+use clap::{Parser, Subcommand};
+use notetaker_lib::{config, index::Index, vault};
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(name = "notes", version, about = "Read and write the Notetaker vault")]
+struct Cli {
+    /// Vault folder (overrides NOTES_VAULT and the app's saved vault)
+    #[arg(long, global = true, value_name = "PATH")]
+    vault: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create a note with stdin as content
+    Create { title: String },
+    /// Append stdin to a note, creating it if missing
+    Append { title: String },
+    /// Print a note's content
+    Read { title: String },
+    /// Full-text search: one `<title>\t<snippet>` line per result
+    Search { query: String },
+    /// Notes that reference [[title]]
+    Backlinks { title: String },
+    /// All tags with their count: one `<tag>\t<count>` line per tag
+    Tags,
+}
+
+const NO_VAULT: &str =
+    "no vault configured (use --vault, NOTES_VAULT or choose a folder in the app)";
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn resolve_vault(flag: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(path) = flag {
+        return Ok(path);
+    }
+    if let Some(path) = std::env::var_os("NOTES_VAULT").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
+    config::load_vault(None)
+        .map_err(|err| err.to_string())?
+        .ok_or_else(|| NO_VAULT.to_owned())
+}
+
+fn read_stdin() -> Result<String, String> {
+    let mut content = String::new();
+    io::stdin().read_to_string(&mut content).map_err(|err| err.to_string())?;
+    if content.is_empty() {
+        return Err("empty content".to_owned());
+    }
+    Ok(content)
+}
+
+fn open_index(vault: &vault::Vault) -> Result<Index, String> {
+    let dir = config::index_dir(None).map_err(|e| e.to_string())?;
+    Index::open(&dir, vault.path()).map_err(|e| e.to_string())
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    let vault = vault::Vault::new(resolve_vault(cli.vault)?);
+    let mut out = io::stdout().lock();
+    let mut print = |s: &str| out.write_all(s.as_bytes()).map_err(|e| e.to_string());
+
+    match cli.command {
+        Command::Create { title } => {
+            vault::validate_title(&title).map_err(|e| e.to_string())?;
+            let content = read_stdin()?;
+            let file = vault.create(&title, &content).map_err(|e| e.to_string())?;
+            reindex(&vault, &file.title);
+            print(&format!("created: {title}\n"))
+        }
+        Command::Append { title } => {
+            vault::validate_title(&title).map_err(|e| e.to_string())?;
+            let addition = read_stdin()?;
+            let (file, verb) = match vault.resolve(&title) {
+                Ok(existing) => {
+                    let current = vault.read(&existing.title).map_err(|e| e.to_string())?;
+                    let joined = format!("{}\n\n{addition}", current.trim_end_matches(['\n', '\r']));
+                    (vault.write(&existing.title, &joined).map_err(|e| e.to_string())?, "appended")
+                }
+                Err(vault::Error::NotFound(_)) => {
+                    (vault.create(&title, &addition).map_err(|e| e.to_string())?, "created")
+                }
+                Err(err) => return Err(err.to_string()),
+            };
+            reindex(&vault, &file.title);
+            print(&format!("{verb}: {title}\n"))
+        }
+        Command::Read { title } => {
+            let content = vault.read(&title).map_err(|e| e.to_string())?;
+            print(&content)
+        }
+        Command::Search { query } => {
+            let index = synced_index(&vault)?;
+            for hit in index.search(&query).map_err(|e| e.to_string())? {
+                let snippet = hit.snippet.replace(['\n', '\r', '\t'], " ");
+                print(&format!("{}\t{snippet}\n", hit.title))?;
+            }
+            Ok(())
+        }
+        Command::Backlinks { title } => {
+            let index = synced_index(&vault)?;
+            for source in index.backlinks(&title).map_err(|e| e.to_string())? {
+                print(&format!("{source}\n"))?;
+            }
+            Ok(())
+        }
+        Command::Tags => {
+            let index = synced_index(&vault)?;
+            for tag in index.list_tags().map_err(|e| e.to_string())? {
+                print(&format!("{}\t{}\n", tag.tag, tag.count))?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Opens the index and runs the startup scan so results match the files on disk.
+fn synced_index(vault: &vault::Vault) -> Result<Index, String> {
+    let mut index = open_index(vault)?;
+    index.sync_with_vault(vault).map_err(|e| e.to_string())?;
+    Ok(index)
+}
+
+/// The file is already written; an index failure is reported but does not fail
+/// the command, because every read command rescans the vault anyway.
+fn reindex(vault: &vault::Vault, title: &str) {
+    let result = open_index(vault).and_then(|mut index| {
+        index.reindex_note(vault, title).map_err(|e| e.to_string())
+    });
+    if let Err(err) = result {
+        eprintln!("warning: note saved but index not updated: {err}");
+    }
+}
