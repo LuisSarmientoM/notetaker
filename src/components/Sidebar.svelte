@@ -9,33 +9,28 @@
     tags,
     activeTitle,
     activeFolder,
-    selectedTag,
     collapsed,
-    query = $bindable(''),
-    searchInput = $bindable(null),
     onNew,
     onSelect,
-    onFilter,
+    onSearch,
+    onTag,
     onCollapse,
   }: {
     items: TreeNote[]
     tags: TagSummary[]
     activeTitle: string | null
     activeFolder: string
-    selectedTag: string | null
     collapsed: boolean
-    query?: string
-    searchInput?: HTMLInputElement | null
     onNew: (folder?: string) => void
     onSelect: (title: string) => void
-    onFilter: (tag: string | null) => void
+    onSearch: () => void
+    onTag: (tag: string) => void
     onCollapse: () => void
   } = $props()
 
   const storageKey = 'notetaker:collapsed-folders'
   let collapsedFolders = $state(readCollapsedFolders())
-  // Keep search ranking and snippets; use the tree for the note list and tag filters.
-  const tree = $derived(query.trim() ? { folders: [], notes: items } : buildNoteTree(items))
+  const tree = $derived(buildNoteTree(items))
 
   function readCollapsedFolders(): Set<string> {
     try {
@@ -80,20 +75,15 @@
         title="Ocultar barra lateral (⌘/Ctrl+B)" aria-controls="notes-sidebar" aria-expanded="true">«</button>
     </div>
   </header>
-  <label class="search">
+  <button type="button" class="search" aria-haspopup="dialog" onclick={() => onSearch()}>
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
       <circle cx="10.5" cy="10.5" r="6.5" />
       <path d="m16 16 5 5" />
     </svg>
-    <input type="search" bind:this={searchInput} bind:value={query} placeholder="Buscar notas" aria-label="Buscar notas" />
-  </label>
+    <span>Buscar ⌘K</span>
+  </button>
   <section aria-labelledby="notes-label">
     <h2 id="notes-label">Todas las notas</h2>
-    {#if selectedTag}
-      <button type="button" class="clear" onclick={() => onFilter(null)} aria-label="Quitar filtro de etiqueta">
-        #{selectedTag} ×
-      </button>
-    {/if}
     {#if items.length === 0}
       <p>Sin notas</p>
     {:else}
@@ -105,8 +95,7 @@
     <ul>
       {#each tags as { tag, count } (tag)}
         <li>
-          <button type="button" class="tag" class:active={selectedTag === tag} aria-pressed={selectedTag === tag}
-            onclick={() => onFilter(selectedTag === tag ? null : tag)}>
+          <button type="button" class="tag" aria-haspopup="dialog" onclick={() => onTag(tag)}>
             <span class="item-title">#{tag}</span>
             <span>{count}</span>
           </button>
@@ -143,16 +132,16 @@
     display: flex;
     align-items: center;
     gap: 0.6rem;
+    width: calc(100% - 0.7rem);
+    text-align: start;
     margin: 0.95rem 0.35rem 1.45rem;
     padding: 0.5rem 0.65rem;
     border-radius: 0.4rem;
     background: var(--bg-input);
     color: var(--text-muted);
   }
-  .search:focus-within { outline: 2px solid var(--link); }
+  .search:hover { color: var(--text); }
   svg { flex: none; }
-  input { width: 100%; padding: 0; color: var(--text); background: transparent; border: 0; outline: none; }
-  input::placeholder { color: var(--text-muted); opacity: 1; }
   section + section { margin-top: 1.45rem; }
   h2 { font-size: 0.8rem; color: var(--text-muted); margin: 0 0.65rem 0.4rem; }
   ul { list-style: none; margin: 0; padding: 0; }
@@ -163,9 +152,7 @@
     display: block;
     padding: 0.45rem 0.65rem;
   }
-  li button:hover:not(.active), .clear:hover { background: var(--bg-input); }
-  .active { background: var(--bg-active); }
-  .clear { color: var(--text-muted); margin: 0 0.35rem 0.35rem; overflow-wrap: anywhere; }
+  li button:hover { background: var(--bg-input); }
   .item-title { display: block; overflow-wrap: anywhere; }
   p { margin: 0.45rem 0.65rem; color: var(--text-muted); font-size: 0.82rem; }
   li button.tag { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--text-muted); }

@@ -3,11 +3,12 @@
   import { get } from 'svelte/store'
   import { open } from '@tauri-apps/plugin-dialog'
   import Sidebar from './components/Sidebar.svelte'
+  import SearchPalette from './components/SearchPalette.svelte'
   import Editor from './components/Editor.svelte'
   import Preview from './components/Preview.svelte'
   import Backlinks from './components/Backlinks.svelte'
   import { api } from './lib/api'
-  import type { NoteDoc, SearchResult } from './lib/api'
+  import type { NoteDoc } from './lib/api'
   import { activeNote, notes, tags, titleKey } from './lib/stores'
 
   let vault = $state<string | null>(null)
@@ -20,25 +21,17 @@
   const sidebarStorageKey = 'notetaker:sidebar-collapsed'
   let sidebarCollapsed = $state(readSidebarCollapsed())
   let expandSidebarButton = $state<HTMLButtonElement>()
-  let query = $state('')
-  let selectedTag = $state<string | null>(null)
-  let searchInput = $state<HTMLInputElement | null>(null)
+  let searchQuery = $state<string | null>(null)
+  let searchReturnFocus: HTMLElement | null = null
   let creating = $state(false)
   let newTitle = $state('')
   let newTitleInput = $state<HTMLInputElement>()
   let draftTitle = $state('')
   let refreshVersion = $state(0)
-  let matchingSearch = $state<SearchResult[]>([])
-  let matchingTag = $state<Set<string> | null>(null)
   let references = $state<string[]>([])
 
   const activeTitle = $derived($activeNote?.title ?? null)
-  const notesByTitle = $derived(new Map($notes.map((note) => [titleKey(note.title), note])))
-  const knownTitles = $derived(new Set(notesByTitle.keys()))
-  const items = $derived((query.trim() ? matchingSearch.map((result) => {
-    const summary = notesByTitle.get(titleKey(result.title))
-    return { ...result, folder: summary?.folder ?? '', source: summary?.source ?? null }
-  }) : $notes).filter(({ title }) => !matchingTag || matchingTag.has(titleKey(title))))
+  const knownTitles = $derived(new Set($notes.map(({ title }) => titleKey(title))))
   const dirty = $derived($activeNote !== null && $activeNote.content !== $activeNote.savedContent)
   const metaDate = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' })
   const metaLine = $derived.by(() => {
@@ -117,27 +110,6 @@
       .catch((problem) => { if (current) showError(problem) })
     void api.listTags().then((list) => { if (current) tags.set(list) })
       .catch((problem) => { if (current) showError(problem) })
-    return () => { current = false }
-  })
-
-  $effect(() => {
-    const text = query.trim()
-    if (vault === null || !text) return
-    void refreshVersion
-    let current = true
-    void api.search(text).then((results) => { if (current) matchingSearch = results })
-      .catch((problem) => { if (current) showError(problem) })
-    return () => { current = false }
-  })
-
-  $effect(() => {
-    const tag = selectedTag
-    if (vault === null || !tag) return
-    void refreshVersion
-    let current = true
-    void api.notesByTag(tag).then((titles) => {
-      if (current) matchingTag = new Set(titles.map(titleKey))
-    }).catch((problem) => { if (current) showError(problem) })
     return () => { current = false }
   })
 
@@ -283,10 +255,27 @@
     })
   }
 
-  function filterTag(tag: string | null) {
-    if (tag === selectedTag) return
-    selectedTag = tag
-    matchingTag = tag ? new Set() : null
+  function openSearch(query = '') {
+    if (searchQuery !== null) return
+    searchReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    searchQuery = query
+  }
+
+  function searchTag(tag: string) {
+    openSearch(`tag:${tag} `)
+  }
+
+  async function closeSearch() {
+    const previousFocus = searchReturnFocus
+    searchReturnFocus = null
+    searchQuery = null
+    await tick()
+    if (searchQuery === null && previousFocus?.isConnected) previousFocus.focus()
+  }
+
+  function selectSearchResult(title: string) {
+    void closeSearch()
+    void selectNote(title)
   }
 
   function onVaultChange() {
@@ -329,12 +318,11 @@
     if (key !== 'n' && key !== 'k' && key !== 'e' && key !== 'b') return
     event.preventDefault()
     event.stopPropagation()
+    if (searchQuery !== null) return
     if (key === 'n') void startNew()
     else if (key === 'b') void setSidebarCollapsed(!sidebarCollapsed)
-    else if (key === 'k') {
-      if (sidebarCollapsed) void setSidebarCollapsed(false).then(() => searchInput?.focus())
-      else searchInput?.focus()
-    } else if (activeTitle && !busy) preview = !preview
+    else if (key === 'k') openSearch()
+    else if (activeTitle && !busy) preview = !preview
   }
 </script>
 
@@ -355,9 +343,8 @@
   </main>
 {:else}
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
-    <Sidebar {items} tags={$tags} {activeTitle} activeFolder={$activeNote?.folder ?? ''} {selectedTag}
-      collapsed={sidebarCollapsed} bind:query bind:searchInput
-      onNew={startNew} onSelect={selectNote} onFilter={filterTag} onCollapse={() => setSidebarCollapsed(true)} />
+    <Sidebar items={$notes} tags={$tags} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
+      onNew={startNew} onSelect={selectNote} onSearch={openSearch} onTag={searchTag} onCollapse={() => setSidebarCollapsed(true)} />
     <main class="reading-pane">
       {#if $activeNote || sidebarCollapsed}
         <div class="note-controls">
@@ -393,7 +380,7 @@
             </form>
             {#if metaLine}<p class="note-meta">{metaLine}</p>{/if}
             {#if preview}
-              <Preview content={$activeNote.content} titles={knownTitles} onNote={(title) => selectNote(title, true)} onTag={filterTag} onError={showError} />
+              <Preview content={$activeNote.content} titles={knownTitles} onNote={(title) => selectNote(title, true)} onTag={searchTag} onError={showError} />
             {:else}
               <Editor content={$activeNote.content} titles={knownTitles} locked={busy} onEdit={changeContent} />
             {/if}
@@ -405,6 +392,9 @@
       </div>
     </main>
   </div>
+  {#if searchQuery !== null}
+    <SearchPalette initialQuery={searchQuery} {refreshVersion} onSelect={selectSearchResult} onClose={closeSearch} />
+  {/if}
 {/if}
 
 <style>
