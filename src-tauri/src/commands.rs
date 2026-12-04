@@ -1,7 +1,7 @@
 use crate::index::{Index, NoteSummary, SearchHit, TagCount, TaskHit};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
-use crate::{config, meta, tasks, template};
+use crate::{config, meta, tasks, template, trash};
 use chrono::Local;
 use serde::Serialize;
 use notify::RecommendedWatcher;
@@ -29,6 +29,9 @@ impl Backend {
         let mut active = self.0.lock().map_err(message)?;
         let root = path.canonicalize().map_err(message)?;
         let vault = Vault::new(&root);
+        if let Err(err) = trash::purge_trash(&vault, Local::now().date_naive()) {
+            eprintln!("could not purge trash: {err}");
+        }
         let mut index = Index::open(&config::index_dir(None).map_err(message)?, vault.path()).map_err(message)?;
         let generation = Arc::new(());
         let current_generation = generation.clone();
@@ -212,7 +215,7 @@ pub(crate) fn list_templates(state: State<'_, Backend>) -> Result<Vec<String>, S
 #[tauri::command]
 pub(crate) fn delete_note(state: State<'_, Backend>, title: String) -> Result<(), String> {
     state.with_vault(|active| {
-        let file = active.vault.delete(&title).map_err(message)?;
+        let (file, _) = active.vault.delete_at(&title, Local::now().date_naive()).map_err(message)?;
         active.index.remove_note(&file.title).map_err(message)?;
         Ok(())
     })

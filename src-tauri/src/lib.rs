@@ -7,6 +7,7 @@ pub mod meta;
 pub mod parser;
 pub mod tasks;
 pub mod template;
+pub mod trash;
 pub mod vault;
 pub mod watcher;
 

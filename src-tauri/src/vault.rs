@@ -1,5 +1,5 @@
-use crate::{atomic, daily::daily_location, parser};
-use chrono::{NaiveDate, NaiveDateTime};
+use crate::{atomic, daily::daily_location, parser, trash};
+use chrono::{Local, NaiveDate, NaiveDateTime};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -140,7 +140,7 @@ impl NoteFile {
     }
 }
 
-fn slash_path(path: &Path) -> String {
+pub(crate) fn slash_path(path: &Path) -> String {
     path.components().filter_map(|part| part.as_os_str().to_str()).collect::<Vec<_>>().join("/")
 }
 
@@ -354,10 +354,16 @@ impl Vault {
         Ok(NoteFile::from_metadata(title, rel, metadata)?)
     }
 
+    /// Moves a note to the current month's trash.
     pub fn delete(&self, title: &str) -> Result<NoteFile, Error> {
+        self.delete_at(title, Local::now().date_naive()).map(|(file, _)| file)
+    }
+
+    /// Moves a note to trash, returning the original note and its trash path.
+    pub fn delete_at(&self, title: &str, today: NaiveDate) -> Result<(NoteFile, String), Error> {
         let file = self.resolve(title)?;
-        fs::remove_file(self.absolute(&file.path))?;
-        Ok(file)
+        let destination = trash::move_to_trash(self, &file, today)?;
+        Ok((file, destination))
     }
 
     /// Moves a note to another vault-relative folder. Links are unaffected

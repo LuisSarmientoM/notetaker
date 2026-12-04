@@ -1,11 +1,12 @@
 //! `notes`: agent CLI over the Notetaker vault (PLAN section 9).
 //!
-//! Note content is always read from stdin. Every write goes through `vault`
-//! (title validation + atomic write) and then reindexes that note.
+//! Note content is read from stdin. File changes go through `vault` and update
+//! the index. `delete` moves a note to the hidden `.papelera/` folder; each
+//! command purges trash from earlier calendar months before running.
 
 use chrono::Local;
 use clap::{Parser, Subcommand};
-use notetaker_lib::{config, daily::daily_location, index::Index, meta, tasks, template, vault};
+use notetaker_lib::{config, daily::daily_location, index::Index, meta, tasks, template, trash, vault};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -43,6 +44,8 @@ enum Command {
     },
     /// Move a note to another folder (`""` is the vault root); links keep working
     Move { title: String, folder: String },
+    /// Move a note to recoverable trash in .papelera/ until the end of the month
+    Delete { title: String },
     /// Print a note's content
     Read { title: String },
     /// Full-text search: one `<title>\t<snippet>` line per result
@@ -142,6 +145,10 @@ fn open_index(vault: &vault::Vault) -> Result<Index, String> {
 
 fn run(cli: Cli) -> Result<(), String> {
     let vault = vault::Vault::new(resolve_vault(cli.vault)?);
+    let today = Local::now().date_naive();
+    if let Err(err) = trash::purge_trash(&vault, today) {
+        eprintln!("warning: could not purge trash: {err}");
+    }
     let mut out = io::stdout().lock();
     let mut print = |s: &str| out.write_all(s.as_bytes()).map_err(|e| e.to_string());
 
@@ -193,6 +200,15 @@ fn run(cli: Cli) -> Result<(), String> {
             reindex(&vault, &after.title);
             print(&format!("moved: {} -> {}\n",
                 location(&before.folder(), &before.title), location(&after.folder(), &after.title)))
+        }
+        Command::Delete { title } => {
+            let (file, destination) = vault.delete_at(&title, today).map_err(|e| e.to_string())?;
+            if let Err(err) = open_index(&vault).and_then(|mut index| {
+                index.remove_note(&file.title).map_err(|e| e.to_string())
+            }) {
+                eprintln!("warning: note deleted but index not updated: {err}");
+            }
+            print(&format!("deleted: {} (moved to {destination})\n", file.title))
         }
         Command::Read { title } => {
             let content = vault.read(&title).map_err(|e| e.to_string())?;
