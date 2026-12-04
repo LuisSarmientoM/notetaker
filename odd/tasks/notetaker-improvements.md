@@ -20,9 +20,9 @@ Design decisions confirmed by the user are in L2.
 - [x] T3 — S4 — inline — backend: search filters `tag:`, `folder:`, `source:` (app and CLI) — commit 5901a0b
 - [x] T4 — S2, S3 — inline — backend: daily note command, attachment save command, asset protocol scoped to the vault — commit 5ffb06e
 - [x] T5 — S6, S7, S5 — inline — UI: folder tree, collapsible sidebar (Cmd+B), meta line and agent badge, create/move with `carpeta/Título` — commit d57fcd2 (GUI check pending)
-- [ ] T6 — S4 — inline — UI: Cmd+K search popup with arrows/Enter/Escape and filters
-- [ ] T7 — S1 — inline — UI: `[[` and `#` autocomplete (vitest for the pure trigger logic)
-- [ ] T8 — S2, S3 — inline — UI: paste images, preview resolves attachments, Cmd+D
+- [x] T6 — S4 — inline — UI: Cmd+K search popup with arrows/Enter/Escape and filters — commit 4cffda9 (GUI check pending)
+- [x] T7 — S1 — inline — UI: `[[` and `#` autocomplete (vitest for the pure trigger logic) — commit 37b242f (GUI check pending)
+- [x] T8 — S2, S3 — inline — UI: paste images, preview resolves attachments, Cmd+D — commit 93854e9 (GUI check pending)
 - [ ] T9 — all — inline — skill/docs update, full checks, verification
 
 ## Log
@@ -32,3 +32,4 @@ Design decisions confirmed by the user are in L2.
 - L3: Preview table fix committed on feat/mvp as 52f0805 before branching.
 - L4: T1 ab623cd (folders; 43 Rust tests green). T2 fe042c1 (frontmatter; app commands return body+meta, editor edits body only; CLI tests updated to the new contract: agent notes start with source/created/updated/updated_by frontmatter). T3 RED tests written (tests/search_filters.rs, cli search_accepts_filters); context backstop reached, so T3, T4 and T5 delegated to three workers with disjoint edit surfaces (index.rs | vault/commands/lib/daily/Cargo/tauri.conf | frontend).
 - L5: T3/T4/T5 workers done. Full suite 63 Rust tests green, clippy clean, svelte-check clean. Known: asset scope is not revoked for a previous vault when switching vaults in one process (Tauri forbid is permanent; restart clears it).
+- L6: T6 4cffda9, T7 37b242f (vitest added, 30 tests), T8 93854e9 (66 vitest tests), skill docs f289ef7. npm run build OK (bundle >500 kB warning), svelte-check 0/0, 63 Rust tests. Independent verification launched for Risk items 1, 2, 3.
