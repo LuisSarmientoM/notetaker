@@ -6,16 +6,19 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Notes the app wrote itself, by title. The path is part of the match: a
+/// rename by another process keeps mtime and size, so the fingerprint alone
+/// would hide an external move.
 #[derive(Default)]
-pub struct SelfWrites(HashMap<String, Fingerprint>);
+pub struct SelfWrites(HashMap<String, (PathBuf, Fingerprint)>);
 
 impl SelfWrites {
     pub fn record(&mut self, note: &NoteFile) {
-        self.0.insert(note.title.clone(), note.fingerprint);
+        self.0.insert(note.title.clone(), (note.path.clone(), note.fingerprint));
     }
 
     fn matches(&mut self, note: &NoteFile) -> bool {
-        if self.0.get(&note.title) == Some(&note.fingerprint) {
+        if self.0.get(&note.title) == Some(&(note.path.clone(), note.fingerprint)) {
             return true;
         }
         self.0.remove(&note.title);
@@ -44,6 +47,23 @@ fn maybe_folder(root: &Path, path: &Path) -> bool {
     visible && !rel.as_os_str().is_empty() && (path.is_dir() || rel.extension().is_none())
 }
 
+fn external_changes(vault: &Vault, titles: &BTreeSet<String>, folders: &[String]) -> Result<Changes, Error> {
+    let notes = vault.list()?;
+    let inside = |folder: &str| folders.iter().any(|f| folder == f || folder.starts_with(&format!("{f}/")));
+    let mut changes = Changes::default();
+    for note in &notes {
+        if titles.contains(&note.title) || inside(&note.folder()) {
+            changes.changed.push(note.title.clone());
+        }
+    }
+    for title in titles {
+        if !notes.iter().any(|note| &note.title == title) {
+            changes.removed.push(title.clone());
+        }
+    }
+    Ok(changes)
+}
+
 pub fn reindex_paths(
     vault: &Vault,
     index: &mut Index,
@@ -60,17 +80,25 @@ pub fn reindex_paths(
         }
     };
     let mut titles = BTreeSet::new();
-    let mut folder_event = false;
+    let mut folders = Vec::new();
     for path in paths.iter().filter_map(rebase) {
         if let Some(title) = vault.event_title(&path) {
             titles.insert(title);
-        } else if maybe_folder(vault.path(), &path) {
-            folder_event = true;
+        } else if maybe_folder(vault.path(), &path)
+            && let Ok(rel) = path.strip_prefix(vault.path())
+        {
+            folders.push(rel.components().filter_map(|part| part.as_os_str().to_str()).collect::<Vec<_>>().join("/"));
         }
     }
-    if folder_event {
+    if !folders.is_empty() {
         // A folder rename or delete may report only directory paths: rescan.
-        return index.sync_with_vault(vault);
+        let changes = index.sync_with_vault(vault)?;
+        if !changes.changed.is_empty() || !changes.removed.is_empty() {
+            return Ok(changes);
+        }
+        // Another process (the CLI) may have updated the shared index already;
+        // still report what the event touched so the app refreshes.
+        return external_changes(vault, &titles, &folders);
     }
     let mut changes = Changes::default();
     if titles.is_empty() {
