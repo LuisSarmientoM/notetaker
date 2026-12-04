@@ -22,6 +22,12 @@ describe('shortcut help', () => {
     expect(formatShortcut('t', 'Ctrl')).toBe('Ctrl+T')
   })
 
+  it('describes the source toggle in shortcut help', () => {
+    expect(shortcutGroups[0].shortcuts.find(({ key }) => key === 'e')).toEqual({
+      key: 'e', description: 'Alternar código fuente',
+    })
+  })
+
   it('lists every requested key in its group', () => {
     expect(shortcutGroups.map(({ title, shortcuts }) => [title, shortcuts.map(({ key }) => key)])).toEqual([
       ['General', ['n', 'k', 'e', 'b', 'd', 't', '?']],

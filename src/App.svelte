@@ -11,6 +11,8 @@
   import Backlinks from './components/Backlinks.svelte'
   import { api } from './lib/api'
   import type { NoteDoc, TaskHit } from './lib/api'
+  import { parseEditorMode } from './lib/livePreview'
+  import type { EditorMode, RenderedMode } from './lib/livePreview'
   import { formatShortcut, generalShortcuts, shortcutForEvent, shortcutModifier } from './lib/shortcuts'
   import { activeNote, notes, tags, titleKey } from './lib/stores'
 
@@ -20,7 +22,12 @@
   let error = $state('')
   let saveError = $state('')
   let saving = $state(false)
-  let preview = $state(false)
+  const editorModeKey = 'notetaker:editor-mode'
+  const returnModeKey = 'notetaker:editor-mode-return'
+  const initialMode = readEditorMode(editorModeKey)
+  let editorMode = $state<EditorMode>(initialMode)
+  let lastRenderedMode: RenderedMode = initialMode !== 'source' ? initialMode
+    : readEditorMode(returnModeKey) === 'preview' ? 'preview' : 'live'
   const sidebarStorageKey = 'notetaker:sidebar-collapsed'
   let sidebarCollapsed = $state(readSidebarCollapsed())
   const detailsStorageKey = 'notetaker:note-details-visible'
@@ -66,6 +73,19 @@
   function datedMeta(label: string, author: string | null, date: string) {
     const name = author === 'agent' ? 'agente' : author === 'app' ? 'app' : null
     return `${label}${name ? ` por ${name}` : ''} el ${metaDate.format(new Date(date))}`
+  }
+
+  function readEditorMode(key: string) {
+    try { return parseEditorMode(localStorage.getItem(key)) } catch { return 'live' }
+  }
+
+  function setEditorMode(next: EditorMode) {
+    editorMode = next
+    if (next !== 'source') lastRenderedMode = next
+    try {
+      localStorage.setItem(editorModeKey, next)
+      localStorage.setItem(returnModeKey, lastRenderedMode)
+    } catch { /* Storage is optional. */ }
   }
 
   function readSidebarCollapsed() {
@@ -271,7 +291,7 @@
       refresh()
       setActive(await api.readNote(created))
       creating = false
-      preview = false
+      if (editorMode === 'preview') setEditorMode('live')
     })
   }
 
@@ -334,10 +354,10 @@
 
   async function selectTask(task: TaskHit) {
     await closeOverlay()
-    preview = false
     const isTargetActive = () => activeTitle !== null && titleKey(activeTitle) === titleKey(task.title)
     if (!isTargetActive()) await selectNote(task.title)
     if (isTargetActive() && overlay === null) {
+      if (editorMode === 'preview') setEditorMode('live')
       focusLine = { line: task.body_line, nonce: ++focusNonce }
     }
   }
@@ -393,7 +413,7 @@
       case 'daily': void openDaily(); break
       case 'tasks': openOverlay({ kind: 'tasks' }); break
       case 'help': openOverlay({ kind: 'help' }); break
-      case 'preview': if (activeTitle && !busy) preview = !preview; break
+      case 'preview': if (activeTitle && !busy) setEditorMode(editorMode === 'source' ? lastRenderedMode : 'source'); break
     }
   }
 </script>
@@ -443,7 +463,13 @@
                 </svg>
               </button>
             {/if}
-            <button type="button" class="link" onclick={() => { preview = !preview }} aria-pressed={preview} disabled={busy}>Vista previa</button>
+            <select class="editor-mode" aria-label="Modo del editor" value={editorMode} disabled={busy}
+              title={`${generalShortcuts.preview.description} (${formatShortcut(generalShortcuts.preview.key, modifier)})`}
+              onchange={(event) => setEditorMode(parseEditorMode(event.currentTarget.value))}>
+              <option value="live">En vivo</option>
+              <option value="source">Fuente</option>
+              <option value="preview">Lectura</option>
+            </select>
           {/if}
         </div>
       {/if}
@@ -473,12 +499,13 @@
                 title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
             </form>
             {#if metaLine}<p id="note-meta" class="note-meta" hidden={!detailsVisible}>{metaLine}</p>{/if}
-            {#if preview}
+            {#if editorMode === 'preview'}
               <Preview content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
                 onNote={(title) => selectNote(title, true)} onTag={searchTag} onError={showError} />
             {:else}
-              <Editor content={$activeNote.content} titles={knownTitles} noteFolder={$activeNote.folder} locked={busy}
-                {focusLine} onFocusedLine={clearFocusedLine} onEdit={changeContent} onError={showError} />
+              <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
+                live={editorMode === 'live'} locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
+                onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
             {/if}
             <Backlinks titles={references} onSelect={selectNote} />
           {/key}
@@ -521,6 +548,10 @@
   .note-controls {
     display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center;
     gap: 1.25rem; padding: 1.15rem 1.5rem 0; color: var(--text-muted); font-size: 0.9rem;
+  }
+  .editor-mode {
+    font: inherit; color: var(--text); background: var(--bg-input);
+    border: 1px solid var(--border); border-radius: 0.35rem; padding: 0.25rem 0.4rem;
   }
   .expand-sidebar { margin-inline-end: auto; }
   .details-toggle { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; }

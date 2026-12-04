@@ -1,0 +1,157 @@
+import { syntaxTree } from '@codemirror/language'
+import type { EditorState } from '@codemirror/state'
+import { inlineMarks } from './markdown'
+
+type Span = { from: number; to: number }
+type Task = Span & { checked: boolean }
+type WikiLink = Span & { title: string }
+type Block = Span & { kind: 'code' | 'table' | 'image'; source: string }
+
+export type EditorMode = 'live' | 'source' | 'preview'
+export type RenderedMode = Exclude<EditorMode, 'source'>
+
+export function parseEditorMode(value: string | null): EditorMode {
+  return value === 'source' || value === 'preview' ? value : 'live'
+}
+
+function touchesSelection(state: EditorState, from: number, to: number) {
+  return state.selection.ranges.some((range) => from <= range.to && to >= range.from)
+}
+
+function inside(state: EditorState, pos: number, names: ReadonlySet<string>) {
+  for (let node = syntaxTree(state).resolve(pos, 1); node; ) {
+    if (names.has(node.name)) return true
+    if (!node.parent) break
+    node = node.parent
+  }
+  return false
+}
+
+const fence = new Set(['FencedCode'])
+const wikiExcluded = new Set(['FencedCode', 'CodeBlock', 'InlineCode', 'Image', 'Escape'])
+const taskLine = /^(\p{White_Space}*[-*+] \[)([ xX])\](?:[ \t]([^\n]*))?$/u
+
+// Match tasks.rs, including body text after exactly one separator and empty tasks
+// (which are not always covered by the GFM TaskMarker node).
+export function parseTaskLine(source: string) {
+  const match = taskLine.exec(source.replace(/\r?\n$|\r$/u, ''))
+  if (match) return { mark: match[1].length, checked: match[2] !== ' ', text: match[3] ?? '' }
+}
+
+function taskAtLine(state: EditorState, line: ReturnType<EditorState['doc']['lineAt']>): Task | undefined {
+  const task = parseTaskLine(line.text)
+  if (!task) return
+  const from = line.from + task.mark - 1
+  if (from < syntaxTree(state).length && !inside(state, from, fence)) {
+    return { from, to: from + 3, checked: task.checked }
+  }
+}
+
+export function toggleTaskChange(state: EditorState, from: number) {
+  if (state.readOnly || from < 0 || from > state.doc.length) return
+  const task = taskAtLine(state, state.doc.lineAt(from))
+  if (task?.from === from) return { from: from + 1, to: from + 2, insert: task.checked ? ' ' : 'x' }
+}
+
+export function collectInline(state: EditorState, visible: readonly Span[]) {
+  const hidden = new Map<number, number>()
+  const headings = new Map<number, number>()
+  const tasks = new Map<number, Task>()
+  const wikiLinks = new Map<number, WikiLink>()
+  const tree = syntaxTree(state)
+
+  for (const range of visible) {
+    // Inline replacements must never cross line breaks. Don't show decorations
+    // on any line intersecting a selection, including secondary selections.
+    function hide(from: number, to: number) {
+      const end = Math.min(to, range.to)
+      for (let pos = Math.max(from, range.from); pos < end;) {
+        const line = state.doc.lineAt(pos)
+        const stop = Math.min(end, line.to)
+        if (pos < stop && !touchesSelection(state, line.from, line.to)) {
+          hidden.set(pos, Math.max(stop, hidden.get(pos) ?? pos))
+        }
+        pos = line.to + 1
+      }
+    }
+
+    tree.iterate({ ...range, enter(node) {
+      const { name, from, to } = node
+      if (name === 'FencedCode' || name === 'CodeBlock' || name === 'Image') return false
+      const level = /^ATXHeading([1-6])$/u.exec(name)
+      if (level) {
+        const line = state.doc.lineAt(from)
+        if (!touchesSelection(state, line.from, line.to)) headings.set(line.from, Number(level[1]))
+        const marks = node.node.getChildren('HeaderMark')
+        if (marks.length) {
+          // Leave additional leading or trailing text intact; the opening mark
+          // consumes the space separating it from the title.
+          const opening = marks[0]
+          const after = /^[ \t]*/u.exec(state.sliceDoc(opening.to, line.to))?.[0].length ?? 0
+          hide(opening.from, opening.to + after)
+          if (marks[1]) hide(marks[1].from, marks[1].to)
+        }
+      } else if (name === 'EmphasisMark' || name === 'CodeMark') {
+        hide(from, to)
+      } else if (name === 'Link') {
+        const [opening, closing, destination] = node.node.getChildren('LinkMark')
+        if (destination && state.sliceDoc(destination.from, destination.to) === '(') {
+          hide(opening.from, opening.to)
+          hide(closing.from, to)
+        }
+      }
+    } })
+
+    const lastLine = state.doc.lineAt(range.to).number
+    for (let n = state.doc.lineAt(range.from).number; n <= lastLine; n++) {
+      const line = state.doc.line(n)
+      if (line.from >= tree.length) break
+      if (!touchesSelection(state, line.from, line.to)) {
+        const task = taskAtLine(state, line)
+        if (task && task.from < range.to && task.to > range.from) tasks.set(task.from, task)
+      }
+      for (const match of line.text.matchAll(inlineMarks())) {
+        const title = match[1]?.trim()
+        if (!title) continue
+        const from = line.from + match.index
+        const to = from + match[0].length
+        if (to <= range.from || from >= range.to || inside(state, from, wikiExcluded)) continue
+        wikiLinks.set(from, { from, to, title })
+        hide(from, from + 2)
+        hide(to - 2, to)
+      }
+    }
+  }
+
+  return {
+    hidden: [...hidden].sort(([a], [b]) => a - b).map(([from, to]) => ({ from, to })),
+    headings: [...headings].map(([from, level]) => ({ from, level })),
+    tasks: [...tasks.values()],
+    wikiLinks: [...wikiLinks.values()],
+  }
+}
+
+export function collectBlocks(state: EditorState): Block[] {
+  const blocks: Block[] = []
+  syntaxTree(state).iterate({ enter(node) {
+    if (node.name === 'FencedCode' || node.name === 'Table') {
+      const from = state.doc.lineAt(node.from).from
+      const to = state.doc.lineAt(node.to).to
+      if (!touchesSelection(state, from, to)) {
+        blocks.push({
+          from, to, kind: node.name === 'Table' ? 'table' : 'code', source: state.sliceDoc(from, to),
+        })
+        return false
+      }
+    } else if (node.name === 'Image') {
+      // Only inline images can be rendered in isolation from the rest of the note.
+      const [, , destination] = node.node.getChildren('LinkMark')
+      if (destination && state.sliceDoc(destination.from, destination.to) === '(') {
+        const end = state.doc.lineAt(node.to).to
+        blocks.push({ from: end, to: end, kind: 'image', source: state.sliceDoc(node.from, node.to) })
+      }
+      return false
+    }
+  } })
+  return blocks
+}

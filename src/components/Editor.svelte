@@ -4,25 +4,29 @@
   import { minimalSetup } from 'codemirror'
   import { acceptCompletion, autocompletion, completionKeymap, insertCompletionText, pickedCompletion } from '@codemirror/autocomplete'
   import type { Completion, CompletionSource } from '@codemirror/autocomplete'
-  import { markdown } from '@codemirror/lang-markdown'
+  import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
   import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
-  import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemirror/state'
+  import { Annotation, Compartment, EditorState, Facet, Prec, StateField, Transaction } from '@codemirror/state'
   import type { SelectionRange } from '@codemirror/state'
-  import { Decoration, EditorView, keymap, MatchDecorator, ViewPlugin } from '@codemirror/view'
+  import { Decoration, EditorView, keymap, MatchDecorator, ViewPlugin, WidgetType } from '@codemirror/view'
   import type { ViewUpdate } from '@codemirror/view'
   import { api } from '../lib/api'
   import { extensionFor, relativeAttachmentPath } from '../lib/attachments'
   import { completionTrigger, linkApply, rankCompletions } from '../lib/completion'
-  import { inlineMarks, startsTag } from '../lib/markdown'
+  import { collectBlocks, collectInline, toggleTaskChange } from '../lib/livePreview'
+  import { inlineMarks, renderNoteMarkdown, startsTag } from '../lib/markdown'
   import { notes, tags, titleKey } from '../lib/stores'
 
-  let { content, titles, noteFolder, locked, focusLine = null, onFocusedLine, onEdit, onError }: {
+  let { content, titles, vaultRoot, noteFolder, live, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
     content: string
     titles: ReadonlySet<string>
+    vaultRoot: string
     noteFolder: string
+    live: boolean
     locked: boolean
     focusLine?: { line: number; nonce: number } | null
     onFocusedLine?: (nonce: number) => void
+    onNote: (title: string) => void
     onEdit: (content: string) => void
     onError: (error: unknown) => void
   } = $props()
@@ -32,6 +36,7 @@
   const external = Annotation.define<boolean>()
   const marks = new Compartment()
   const editable = new Compartment()
+  const editorMode = new Compartment()
   const codeNodes = new Set(['FencedCode', 'CodeBlock', 'InlineCode'])
   const wiki = Decoration.mark({ class: 'cm-note-link' })
   const broken = Decoration.mark({ class: 'cm-note-link-broken' })
@@ -147,6 +152,148 @@
     }, { decorations: (plugin) => plugin.decorations })
   }
 
+  class TaskWidget extends WidgetType {
+    readonly checked: boolean
+    readonly readOnly: boolean
+    constructor(checked: boolean, readOnly: boolean) {
+      super()
+      this.checked = checked
+      this.readOnly = readOnly
+    }
+    eq(other: TaskWidget) { return this.checked === other.checked && this.readOnly === other.readOnly }
+    toDOM(view: EditorView) {
+      const input = view.dom.ownerDocument.createElement('input')
+      input.type = 'checkbox'
+      input.className = 'cm-live-task'
+      input.checked = this.checked
+      input.disabled = this.readOnly
+      input.setAttribute('aria-label', 'Marcar tarea')
+      input.addEventListener('change', () => {
+        const changes = !locked && toggleTaskChange(view.state, view.posAtDOM(input))
+        if (changes) {
+          view.dispatch({ changes, userEvent: 'input' })
+          view.focus()
+        } else {
+          input.checked = this.checked
+        }
+      })
+      return input
+    }
+  }
+
+  type Block = ReturnType<typeof collectBlocks>[number]
+  type RenderBlock = (source: string) => string
+  const blockRenderer = Facet.define<RenderBlock>()
+
+  class BlockWidget extends WidgetType {
+    readonly block: Block
+    readonly render: RenderBlock
+    constructor(block: Block, render: RenderBlock) {
+      super()
+      this.block = block
+      this.render = render
+    }
+    eq(other: BlockWidget) {
+      return this.block.kind === other.block.kind && this.block.source === other.block.source && this.render === other.render
+    }
+    toDOM(view: EditorView) {
+      const element = view.dom.ownerDocument.createElement('div')
+      element.className = 'cm-live-block'
+      element.innerHTML = this.render(this.block.source)
+      for (const image of element.querySelectorAll('img')) {
+        image.addEventListener('load', () => view.requestMeasure(), { once: true })
+        image.addEventListener('error', () => view.requestMeasure(), { once: true })
+      }
+      if (this.block.kind !== 'image') {
+        const reveal = () => {
+          view.dispatch({ selection: { anchor: view.posAtDOM(element) }, scrollIntoView: true })
+          view.focus()
+        }
+        element.tabIndex = 0
+        element.title = 'Mostrar código fuente del bloque'
+        element.addEventListener('click', (event) => {
+          event.preventDefault()
+          const title = noteLinkTarget(event, 'a[data-note-title]')
+          if (title) onNote(title)
+          else reveal()
+        })
+        element.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' && event.target === element) {
+            event.preventDefault()
+            reveal()
+          }
+        })
+      }
+      return element
+    }
+  }
+
+  function blockDecorations(state: EditorState) {
+    const [render] = state.facet(blockRenderer)
+    return Decoration.set(collectBlocks(state).map((block) => {
+      const widget = new BlockWidget(block, render)
+      return block.kind === 'image'
+        ? Decoration.widget({ widget, block: true, side: 1 }).range(block.from)
+        : Decoration.replace({ widget, block: true, inclusive: false }).range(block.from, block.to)
+    }), true)
+  }
+
+  const liveBlocks = StateField.define({
+    create: blockDecorations,
+    update(previous, transaction) {
+      const { startState, state } = transaction
+      return transaction.docChanged || !startState.selection.eq(state.selection) ||
+        syntaxTree(startState) !== syntaxTree(state) || startState.facet(blockRenderer)[0] !== state.facet(blockRenderer)[0]
+        ? blockDecorations(state) : previous
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  })
+
+  const hideMarkup = Decoration.replace({})
+  const headingLines = Array.from({ length: 6 }, (_, i) => Decoration.line({ class: `cm-live-h${i + 1}` }))
+
+  function inlineDecorations(view: EditorView) {
+    const { hidden, headings, tasks, wikiLinks } = collectInline(view.state, view.visibleRanges)
+    return Decoration.set([
+      ...hidden.map(({ from, to }) => hideMarkup.range(from, to)),
+      ...headings.map(({ from, level }) => headingLines[level - 1].range(from)),
+      ...tasks.map(({ from, to, checked }) => Decoration.replace({ widget: new TaskWidget(checked, view.state.readOnly) }).range(from, to)),
+      ...wikiLinks.map(({ from, to, title }) => Decoration.mark({ class: 'cm-live-wiki', attributes: { 'data-note-title': title } }).range(from, to)),
+    ], true)
+  }
+
+  const liveInline = ViewPlugin.fromClass(class {
+    decorations
+    constructor(view: EditorView) { this.decorations = inlineDecorations(view) }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.selectionSet || update.viewportChanged ||
+        update.startState.readOnly !== update.state.readOnly || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+        this.decorations = inlineDecorations(update.view)
+      }
+    }
+  }, { decorations: (plugin) => plugin.decorations })
+
+  function noteLinkTarget(event: MouseEvent, selector: string) {
+    if (event.button !== 0 || !(event.metaKey || event.ctrlKey) || !(event.target instanceof Element)) return
+    return event.target.closest<HTMLElement>(selector)?.dataset.noteTitle
+  }
+
+  const liveLinkEvents = EditorView.domEventHandlers({
+    mousedown: (event) => Boolean(noteLinkTarget(event, '.cm-live-wiki')),
+    click(event) {
+      const title = noteLinkTarget(event, '.cm-live-wiki')
+      if (!title) return false
+      onNote(title)
+      return true
+    },
+  })
+  const liveMarkdown = markdown({ base: markdownLanguage })
+  const sourceMarkdown = markdown()
+  function liveExtensions(known: ReadonlySet<string>, root: string, folder: string) {
+    return [liveMarkdown, blockRenderer.of((source) => renderNoteMarkdown(source, known, root, folder)), liveBlocks, liveInline, liveLinkEvents]
+  }
+  const modeExtensions = $derived(live ? liveExtensions(titles, vaultRoot, noteFolder) : sourceMarkdown)
+
   const theme = EditorView.theme({
     '&': { color: 'var(--text)', backgroundColor: 'var(--bg)' },
     '&.cm-focused': { outline: 'none' },
@@ -172,7 +319,7 @@
       parent: host,
       extensions: [
         minimalSetup,
-        markdown(),
+        editorMode.of(modeExtensions),
         autocompletion({ override: [source], activateOnTyping: true, defaultKeymap: false }),
         Prec.highest(keymap.of([...completionKeymap, { key: 'Tab', run: acceptCompletion }])),
         syntaxHighlighting(HighlightStyle.define([])),
@@ -201,6 +348,7 @@
     }
   })
 
+  $effect(() => view?.dispatch({ effects: editorMode.reconfigure(modeExtensions) }))
   $effect(() => view?.dispatch({ effects: marks.reconfigure(noteMarks(titles)) }))
   $effect(() => view?.dispatch({ effects: editable.reconfigure([EditorState.readOnly.of(locked), EditorView.editable.of(!locked)]) }))
   $effect(() => {

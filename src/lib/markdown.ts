@@ -1,5 +1,7 @@
+import { convertFileSrc } from '@tauri-apps/api/core'
 import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
+import { resolveImageSrc } from './attachments'
 import { titleKey } from './stores'
 
 const wikiSource = String.raw`\[\[([^\]\r\n]+)\]\]`
@@ -70,6 +72,13 @@ md.core.ruler.after('inline', 'flatten_note_marks_in_links', (state) => {
 
   flatten(state.tokens)
 })
+
+export function renderNoteMarkdown(source: string, titles: ReadonlySet<string>, vaultRoot: string, noteFolder: string) {
+  return renderMarkdown(source, titles, (src) => {
+    const path = resolveImageSrc(src, vaultRoot, noteFolder)
+    return path === null ? null : convertFileSrc(path)
+  })
+}
 
 export function renderMarkdown(source: string, titles: ReadonlySet<string>, imageUrl: (src: string) => string | null) {
   const safe = DOMPurify.sanitize(md.render(source, { titles }), {
