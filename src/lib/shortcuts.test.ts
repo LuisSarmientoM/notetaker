@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest'
+import { formatShortcut, shortcutForEvent, shortcutModifier, shortcutGroups } from './shortcuts'
+
+const pressed = (key: string, mods: Partial<KeyboardEvent> = {}) => ({
+  key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods,
+})
+
+describe('shortcut help', () => {
+  it.each([
+    ['MacIntel', '', '⌘'],
+    ['', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)', '⌘'],
+    ['Win32', 'Mozilla/5.0 (Windows NT 10.0)', 'Ctrl'],
+    ['Linux x86_64', '', 'Ctrl'],
+    ['', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 'Ctrl'],
+  ])('chooses the modifier for %j / %j', (platform, userAgent, modifier) => {
+    expect(shortcutModifier(platform, userAgent)).toBe(modifier)
+  })
+
+  it('formats the same key for macOS and other platforms', () => {
+    expect(formatShortcut('?', '⌘')).toBe('⌘?')
+    expect(formatShortcut('?', 'Ctrl')).toBe('Ctrl+?')
+    expect(formatShortcut('t', 'Ctrl')).toBe('Ctrl+T')
+  })
+
+  it('lists every requested key in its group', () => {
+    expect(shortcutGroups.map(({ title, shortcuts }) => [title, shortcuts.map(({ key }) => key)])).toEqual([
+      ['General', ['n', 'k', 'e', 'b', 'd', 't', '?']],
+      ['Editor', ['[[', '#', 'Tab', 'Pegar imagen']],
+      ['Búsqueda', ['↑/↓', 'Enter', 'Tab', 'Esc']],
+    ])
+  })
+})
+
+describe('shortcutForEvent', () => {
+  it('opens tasks only with an unshifted, non-Alt primary modifier', () => {
+    expect(shortcutForEvent(pressed('t', { metaKey: true }))).toBe('tasks')
+    expect(shortcutForEvent(pressed('T', { ctrlKey: true }))).toBe('tasks')
+    expect(shortcutForEvent(pressed('t'))).toBeUndefined()
+    expect(shortcutForEvent(pressed('T', { metaKey: true, shiftKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed('t', { ctrlKey: true, altKey: true }))).toBeUndefined()
+  })
+
+  it('accepts ? as well as the shifted slash layout, but no Alt variant', () => {
+    expect(shortcutForEvent(pressed('?', { metaKey: true, shiftKey: true }))).toBe('help')
+    expect(shortcutForEvent(pressed('?', { ctrlKey: true }))).toBe('help')
+    expect(shortcutForEvent(pressed('/', { ctrlKey: true, shiftKey: true }))).toBe('help')
+    expect(shortcutForEvent(pressed('/', { metaKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed('?', { shiftKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed('?', { ctrlKey: true, altKey: true }))).toBeUndefined()
+  })
+
+  it.each([
+    ['n', 'newNote'], ['k', 'search'], ['e', 'preview'], ['b', 'sidebar'], ['d', 'daily'],
+  ])('preserves the existing global shortcut %s and its modifier rules', (key, action) => {
+    expect(shortcutForEvent(pressed(key, { metaKey: true }))).toBe(action)
+    expect(shortcutForEvent(pressed(key, { ctrlKey: true }))).toBe(action)
+    expect(shortcutForEvent(pressed(key))).toBeUndefined()
+    expect(shortcutForEvent(pressed(key, { metaKey: true, shiftKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed(key, { ctrlKey: true, altKey: true }))).toBeUndefined()
+  })
+})

@@ -1,0 +1,51 @@
+export type ShortcutModifier = '⌘' | 'Ctrl'
+type ShortcutEvent = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>
+
+export const generalShortcuts = {
+  newNote: { key: 'n', description: 'Nueva nota' },
+  search: { key: 'k', description: 'Buscar' },
+  preview: { key: 'e', description: 'Alternar vista previa' },
+  sidebar: { key: 'b', description: 'Mostrar u ocultar la barra lateral' },
+  daily: { key: 'd', description: 'Nota del día' },
+  tasks: { key: 't', description: 'Tareas' },
+  help: { key: '?', description: 'Atajos de teclado' },
+} as const
+
+type GlobalAction = keyof typeof generalShortcuts
+const globalActions = Object.keys(generalShortcuts) as GlobalAction[]
+
+export const shortcutGroups = [
+  { title: 'General', modified: true, shortcuts: Object.values(generalShortcuts) },
+  {
+    title: 'Editor', modified: false, shortcuts: [
+      { key: '[[', description: 'Autocompletar notas' },
+      { key: '#', description: 'Autocompletar etiquetas' },
+      { key: 'Tab', description: 'Aceptar la sugerencia' },
+      { key: 'Pegar imagen', description: 'Guardar la imagen en attachments/' },
+    ],
+  },
+  {
+    title: 'Búsqueda', modified: false, shortcuts: [
+      { key: '↑/↓', description: 'Moverse por los resultados' },
+      { key: 'Enter', description: 'Abrir el resultado' },
+      { key: 'Tab', description: 'Completar el filtro' },
+      { key: 'Esc', description: 'Cerrar' },
+    ],
+  },
+]
+
+export function shortcutModifier(platform: string, userAgent: string): ShortcutModifier {
+  return (/^Mac/i.test(platform) || /\bMacintosh\b/i.test(userAgent)) ? '⌘' : 'Ctrl'
+}
+
+export function formatShortcut(key: string, modifier: ShortcutModifier): string {
+  return `${modifier === '⌘' ? '⌘' : 'Ctrl+'}${key.toUpperCase()}`
+}
+
+export function shortcutForEvent(event: ShortcutEvent): GlobalAction | undefined {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+  const key = event.key.toLowerCase()
+  if (key === generalShortcuts.help.key || (key === '/' && event.shiftKey)) return 'help'
+  if (event.shiftKey) return
+  return globalActions.find((action) => generalShortcuts[action].key === key)
+}

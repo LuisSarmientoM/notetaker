@@ -4,11 +4,14 @@
   import { open } from '@tauri-apps/plugin-dialog'
   import Sidebar from './components/Sidebar.svelte'
   import SearchPalette from './components/SearchPalette.svelte'
+  import TasksPanel from './components/TasksPanel.svelte'
+  import ShortcutsHelp from './components/ShortcutsHelp.svelte'
   import Editor from './components/Editor.svelte'
   import Preview from './components/Preview.svelte'
   import Backlinks from './components/Backlinks.svelte'
   import { api } from './lib/api'
-  import type { NoteDoc } from './lib/api'
+  import type { NoteDoc, TaskHit } from './lib/api'
+  import { formatShortcut, generalShortcuts, shortcutForEvent, shortcutModifier } from './lib/shortcuts'
   import { activeNote, notes, tags, titleKey } from './lib/stores'
 
   let vault = $state<string | null>(null)
@@ -23,8 +26,13 @@
   const detailsStorageKey = 'notetaker:note-details-visible'
   let detailsVisible = $state(readDetailsVisible())
   let expandSidebarButton = $state<HTMLButtonElement>()
-  let searchQuery = $state<string | null>(null)
-  let searchReturnFocus: HTMLElement | null = null
+  type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'help' }
+  let overlay = $state<Overlay | null>(null)
+  let overlayReturnFocus: HTMLElement | null = null
+  let focusLine = $state<{ line: number; nonce: number } | null>(null)
+  let focusNonce = 0
+  const modifier = shortcutModifier(navigator.platform, navigator.userAgent)
+  const helpTitle = `${generalShortcuts.help.description} (${formatShortcut(generalShortcuts.help.key, modifier)})`
   let creating = $state(false)
   let newTitle = $state('')
   let templates = $state<string[]>([])
@@ -281,27 +289,61 @@
     })
   }
 
+  function openOverlay(next: Overlay) {
+    if (overlay !== null) return
+    overlayReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    overlay = next
+  }
+
   function openSearch(query = '') {
-    if (searchQuery !== null) return
-    searchReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    searchQuery = query
+    openOverlay({ kind: 'search', query })
   }
 
   function searchTag(tag: string) {
     openSearch(`tag:${tag} `)
   }
 
-  async function closeSearch() {
-    const previousFocus = searchReturnFocus
-    searchReturnFocus = null
-    searchQuery = null
+  async function closeOverlay() {
+    const previousFocus = overlayReturnFocus
+    overlayReturnFocus = null
+    overlay = null
     await tick()
-    if (searchQuery === null && previousFocus?.isConnected) previousFocus.focus()
+    if (overlay === null && previousFocus?.isConnected) previousFocus.focus()
   }
 
   function selectSearchResult(title: string) {
-    void closeSearch()
+    void closeOverlay()
     void selectNote(title)
+  }
+
+  async function toggleTask(task: TaskHit, done: boolean) {
+    // Reuse the action lock so dismissing the modal during a write cannot race an editor save.
+    let failure: { problem: unknown } | undefined
+    await runAction(async () => {
+      try {
+        await flushSave()
+        await api.setTask(task.title, task.line, task.text, done)
+        refresh()
+      } catch (problem) {
+        failure = { problem }
+      }
+    })
+    if (failure) throw failure.problem
+    await reloadActive()
+  }
+
+  async function selectTask(task: TaskHit) {
+    await closeOverlay()
+    preview = false
+    const isTargetActive = () => activeTitle !== null && titleKey(activeTitle) === titleKey(task.title)
+    if (!isTargetActive()) await selectNote(task.title)
+    if (isTargetActive() && overlay === null) {
+      focusLine = { line: task.body_line, nonce: ++focusNonce }
+    }
+  }
+
+  function clearFocusedLine(nonce: number) {
+    if (focusLine?.nonce === nonce) focusLine = null
   }
 
   function onVaultChange() {
@@ -339,21 +381,29 @@
   }
 
   function shortcuts(event: KeyboardEvent) {
-    if (vault === null || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
-    const key = event.key.toLowerCase()
-    if (key !== 'n' && key !== 'k' && key !== 'e' && key !== 'b' && key !== 'd') return
+    const action = shortcutForEvent(event)
+    if (!action || (vault === null && action !== 'help' && overlay === null)) return
     event.preventDefault()
     event.stopPropagation()
-    if (searchQuery !== null) return
-    if (key === 'n') void startNew()
-    else if (key === 'b') void setSidebarCollapsed(!sidebarCollapsed)
-    else if (key === 'k') openSearch()
-    else if (key === 'd') void openDaily()
-    else if (activeTitle && !busy) preview = !preview
+    if (overlay !== null) return
+    switch (action) {
+      case 'newNote': void startNew(); break
+      case 'sidebar': void setSidebarCollapsed(!sidebarCollapsed); break
+      case 'search': openSearch(); break
+      case 'daily': void openDaily(); break
+      case 'tasks': openOverlay({ kind: 'tasks' }); break
+      case 'help': openOverlay({ kind: 'help' }); break
+      case 'preview': if (activeTitle && !busy) preview = !preview; break
+    }
   }
 </script>
 
 <svelte:window onkeydowncapture={shortcuts} />
+
+{#snippet shortcutsButton()}
+  <button type="button" class="help-button" aria-haspopup="dialog" aria-label="Atajos de teclado"
+    title={helpTitle} onclick={() => openOverlay({ kind: 'help' })}>?</button>
+{/snippet}
 
 {#if loading || vault === null}
   <main class="welcome">
@@ -368,16 +418,18 @@
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     </div>
   </main>
+  <footer class="shortcuts-bar welcome-shortcuts">{@render shortcutsButton()}</footer>
 {:else}
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
     <Sidebar items={$notes} tags={$tags} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
-      onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch} onTag={searchTag} onCollapse={() => setSidebarCollapsed(true)} />
+      {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch}
+      onTasks={() => openOverlay({ kind: 'tasks' })} onTag={searchTag} onCollapse={() => setSidebarCollapsed(true)} />
     <main class="reading-pane">
       {#if $activeNote || sidebarCollapsed}
         <div class="note-controls">
           {#if sidebarCollapsed}
             <button type="button" class="link expand-sidebar" bind:this={expandSidebarButton} onclick={() => setSidebarCollapsed(false)}
-              aria-label="Mostrar barra lateral" title="Mostrar barra lateral (⌘/Ctrl+B)"
+              aria-label="Mostrar barra lateral" title={`Mostrar barra lateral (${formatShortcut(generalShortcuts.sidebar.key, modifier)})`}
               aria-controls="notes-sidebar" aria-expanded="false">»</button>
           {/if}
           {#if $activeNote}
@@ -426,7 +478,7 @@
                 onNote={(title) => selectNote(title, true)} onTag={searchTag} onError={showError} />
             {:else}
               <Editor content={$activeNote.content} titles={knownTitles} noteFolder={$activeNote.folder} locked={busy}
-                onEdit={changeContent} onError={showError} />
+                {focusLine} onFocusedLine={clearFocusedLine} onEdit={changeContent} onError={showError} />
             {/if}
             <Backlinks titles={references} onSelect={selectNote} />
           {/key}
@@ -435,19 +487,37 @@
         {/if}
       </div>
     </main>
+    <footer class="shortcuts-bar">{@render shortcutsButton()}</footer>
   </div>
-  {#if searchQuery !== null}
-    <SearchPalette initialQuery={searchQuery} {refreshVersion} onSelect={selectSearchResult} onClose={closeSearch} />
-  {/if}
+{/if}
+
+{#if overlay?.kind === 'search'}
+  <SearchPalette initialQuery={overlay.query} {refreshVersion} onSelect={selectSearchResult} onClose={closeOverlay} />
+{:else if overlay?.kind === 'tasks'}
+  <TasksPanel {refreshVersion} {busy} onToggle={toggleTask} onSelect={selectTask} onClose={closeOverlay} />
+{:else if overlay?.kind === 'help'}
+  <ShortcutsHelp {modifier} onClose={closeOverlay} />
 {/if}
 
 <style>
-  .welcome { min-height: 100dvh; display: grid; place-items: center; text-align: center; padding: 1.5rem; }
+  .welcome { min-height: 100dvh; display: grid; place-items: center; text-align: center; padding: 1.5rem 1.5rem 3.5rem; }
   .welcome h1 { margin: 0; font-size: 2.5rem; }
   .welcome p, .empty { color: var(--text-muted); }
-  .workspace { display: grid; grid-template-columns: clamp(11rem, 24vw, 17rem) minmax(0, 1fr); height: 100dvh; }
+  .workspace {
+    display: grid; grid-template-columns: clamp(11rem, 24vw, 17rem) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto; height: 100dvh;
+  }
   .workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
-  .reading-pane { position: relative; overflow: auto; }
+  .reading-pane { grid-area: 1 / 2 / span 2; position: relative; overflow: auto; }
+  .sidebar-collapsed .reading-pane { grid-area: 1 / 1; }
+  .shortcuts-bar { display: flex; padding: 0.4rem 0.75rem; }
+  .workspace .shortcuts-bar {
+    grid-area: 2 / 1; border-inline-end: 1px solid var(--border); background: var(--bg-sidebar);
+  }
+  .sidebar-collapsed .shortcuts-bar { border: 0; background: var(--bg); }
+  .welcome-shortcuts { position: fixed; inset-inline-start: 0; inset-block-end: 0; }
+  .help-button { width: 1.95rem; height: 1.95rem; padding: 0; background: var(--bg-input); color: var(--text-muted); }
+  .help-button:hover { background: var(--bg-active); color: var(--text); }
   .note-controls {
     display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center;
     gap: 1.25rem; padding: 1.15rem 1.5rem 0; color: var(--text-muted); font-size: 0.9rem;

@@ -6,6 +6,8 @@ export type NoteMeta = { source: string | null; created: string | null; updated:
 /** A note as the editor sees it: body without frontmatter, plus metadata. */
 export type NoteDoc = { title: string; folder: string; body: string; meta: NoteMeta }
 export type SearchResult = { title: string; snippet: string }
+/** `line` counts from the start of the file; `body_line` counts from the start of the editor body. */
+export type TaskHit = { title: string; folder: string; line: number; body_line: number; done: boolean; text: string }
 export type TagSummary = { tag: string; count: number }
 export type VaultChange = { changed: string[]; removed: string[] }
 
@@ -27,6 +29,9 @@ export const api = {
   renameNote: (old: string, newLocation: string) => invoke<string>('rename_note', { old, new: newLocation }),
   deleteNote: (title: string) => invoke<void>('delete_note', { title }),
   search: (query: string) => invoke<SearchResult[]>('search', { query }),
+  listTasks: (query: string) => invoke<TaskHit[]>('list_tasks', { query }),
+  setTask: (title: string, line: number, text: string, done: boolean) =>
+    invoke<void>('set_task', { title, line, text, done }),
   listTags: () => invoke<TagSummary[]>('list_tags'),
   notesByTag: (tag: string) => invoke<string[]>('notes_by_tag', { tag }),
   backlinks: (title: string) => invoke<string[]>('backlinks', { title }),

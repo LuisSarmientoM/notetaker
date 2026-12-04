@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { TagSummary } from '../lib/api'
+  import { formatShortcut, generalShortcuts, type ShortcutModifier } from '../lib/shortcuts'
   import { buildNoteTree, folderAncestors, type TreeNote } from '../lib/tree'
   import FolderTree from './FolderTree.svelte'
 
@@ -10,10 +11,12 @@
     activeTitle,
     activeFolder,
     collapsed,
+    modifier,
     onNew,
     onDaily,
     onSelect,
     onSearch,
+    onTasks,
     onTag,
     onCollapse,
   }: {
@@ -22,10 +25,12 @@
     activeTitle: string | null
     activeFolder: string
     collapsed: boolean
+    modifier: ShortcutModifier
     onNew: (folder?: string) => void
     onDaily: () => void
     onSelect: (title: string) => void
     onSearch: () => void
+    onTasks: () => void
     onTag: (tag: string) => void
     onCollapse: () => void
   } = $props()
@@ -73,9 +78,10 @@
     <strong>Notetaker</strong>
     <div class="header-actions">
       <button class="new" type="button" onclick={() => onNew()} aria-label="Nueva nota" title="Nueva nota">+</button>
-      <button class="daily" type="button" onclick={onDaily} title="Nota del día (⌘D)">Hoy</button>
+      <button class="daily" type="button" onclick={onDaily} title={`Nota del día (${formatShortcut(generalShortcuts.daily.key, modifier)})`}>Hoy</button>
       <button id="collapse-sidebar" class="collapse" type="button" onclick={onCollapse} aria-label="Ocultar barra lateral"
-        title="Ocultar barra lateral (⌘/Ctrl+B)" aria-controls="notes-sidebar" aria-expanded="true">«</button>
+        title={`Ocultar barra lateral (${formatShortcut(generalShortcuts.sidebar.key, modifier)})`}
+        aria-controls="notes-sidebar" aria-expanded="true">«</button>
     </div>
   </header>
   <button type="button" class="search" aria-haspopup="dialog" onclick={() => onSearch()}>
@@ -83,7 +89,14 @@
       <circle cx="10.5" cy="10.5" r="6.5" />
       <path d="m16 16 5 5" />
     </svg>
-    <span>Buscar ⌘K</span>
+    <span>Buscar {formatShortcut(generalShortcuts.search.key, modifier)}</span>
+  </button>
+  <button type="button" class="search tasks" aria-haspopup="dialog" onclick={onTasks}>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <path d="m8 12 3 3 5-6" />
+    </svg>
+    <span>Tareas {formatShortcut(generalShortcuts.tasks.key, modifier)}</span>
   </button>
   <section aria-labelledby="notes-label">
     <h2 id="notes-label">Todas las notas</h2>
@@ -144,12 +157,13 @@
     gap: 0.6rem;
     width: calc(100% - 0.7rem);
     text-align: start;
-    margin: 0.95rem 0.35rem 1.45rem;
+    margin: 0.95rem 0.35rem 0.4rem;
     padding: 0.5rem 0.65rem;
     border-radius: 0.4rem;
     background: var(--bg-input);
     color: var(--text-muted);
   }
+  .tasks { margin-top: 0; margin-bottom: 1.45rem; }
   .search:hover { color: var(--text); }
   svg { flex: none; }
   section + section { margin-top: 1.45rem; }

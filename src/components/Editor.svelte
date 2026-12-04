@@ -16,11 +16,13 @@
   import { inlineMarks, startsTag } from '../lib/markdown'
   import { notes, tags, titleKey } from '../lib/stores'
 
-  let { content, titles, noteFolder, locked, onEdit, onError }: {
+  let { content, titles, noteFolder, locked, focusLine = null, onFocusedLine, onEdit, onError }: {
     content: string
     titles: ReadonlySet<string>
     noteFolder: string
     locked: boolean
+    focusLine?: { line: number; nonce: number } | null
+    onFocusedLine?: (nonce: number) => void
     onEdit: (content: string) => void
     onError: (error: unknown) => void
   } = $props()
@@ -209,6 +211,15 @@
         annotations: [external.of(true), Transaction.addToHistory.of(false)],
       })
     }
+  })
+
+  $effect(() => {
+    const request = focusLine
+    if (!view || !request) return
+    const line = Math.min(Math.max(1, request.line), view.state.doc.lines)
+    view.dispatch({ selection: { anchor: view.state.doc.line(line).from }, scrollIntoView: true })
+    view.focus()
+    onFocusedLine?.(request.nonce)
   })
 </script>
 
