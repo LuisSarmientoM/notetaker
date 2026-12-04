@@ -1,0 +1,288 @@
+use crate::{parser, vault};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use vault::{Fingerprint, NoteFile, Vault, title_key};
+
+const SCHEMA: &str = "
+CREATE TABLE notes (
+  id     INTEGER PRIMARY KEY,
+  title  TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  mtime  INTEGER NOT NULL,
+  size   INTEGER NOT NULL
+);
+CREATE TABLE tags (
+  note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+  tag     TEXT NOT NULL COLLATE NOCASE,
+  PRIMARY KEY (note_id, tag)
+);
+CREATE TABLE links (
+  source_id    INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+  target_title TEXT NOT NULL COLLATE NOCASE,
+  PRIMARY KEY (source_id, target_title)
+);
+CREATE INDEX links_target ON links(target_title);
+CREATE VIRTUAL TABLE notes_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2');
+";
+
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    Vault(vault::Error),
+    Sql(rusqlite::Error),
+    InvalidIndex,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(err) => err.fmt(f),
+            Self::Vault(err) => err.fmt(f),
+            Self::Sql(err) => err.fmt(f),
+            Self::InvalidIndex => f.write_str("invalid note index"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<io::Error> for Error {
+    fn from(err: io::Error) -> Self { Self::Io(err) }
+}
+
+impl From<vault::Error> for Error {
+    fn from(err: vault::Error) -> Self { Self::Vault(err) }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(err: rusqlite::Error) -> Self { Self::Sql(err) }
+}
+
+impl Error {
+    fn is_corrupt(&self) -> bool {
+        match self {
+            Self::InvalidIndex => true,
+            Self::Sql(err) => matches!(err.sqlite_error_code(), Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct Changes {
+    pub changed: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct NoteSummary {
+    pub title: String,
+    /// Unix epoch milliseconds for the UI. The index retains nanosecond precision.
+    pub mtime: i64,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct SearchHit {
+    pub title: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct TagCount {
+    pub tag: String,
+    pub count: u64,
+}
+
+pub struct Index {
+    conn: Connection,
+    path: PathBuf,
+}
+
+impl Index {
+    pub fn open(index_dir: &Path, vault_path: &Path) -> Result<Self, Error> {
+        let vault_path = fs::canonicalize(vault_path)?;
+        if !fs::metadata(&vault_path)?.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotADirectory, "vault path is not a directory").into());
+        }
+        let vault = Vault::new(vault_path);
+        fs::create_dir_all(index_dir)?;
+        let mut hash = 0xcbf29ce484222325_u64;
+        for byte in vault.path().as_os_str().as_encoded_bytes() {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+        }
+        let path = index_dir.join(format!("index-{hash:016x}.sqlite"));
+        match Self::open_checked(&path, &vault) {
+            Err(err) if err.is_corrupt() => {
+                for suffix in ["", "-wal", "-shm"] {
+                    let mut entry = path.clone().into_os_string();
+                    entry.push(suffix);
+                    match fs::remove_file(entry) {
+                        Ok(()) => (),
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+                        Err(err) => return Err(err.into()),
+                    }
+                }
+                Self::open_checked(&path, &vault)
+            }
+            result => result,
+        }
+    }
+
+    fn open_checked(path: &Path, vault: &Vault) -> Result<Self, Error> {
+        let mut conn = Connection::open(path)?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let integrity: String = tx.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+        if integrity != "ok" {
+            return Err(Error::InvalidIndex);
+        }
+        let schema_size: u64 = tx.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
+        if schema_size == 0 {
+            tx.execute_batch(SCHEMA)?;
+            for file in vault.list()? {
+                Self::store(&tx, vault, &file)?;
+            }
+        } else {
+            let required: u64 = tx.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE (type = 'table' AND name IN ('notes','tags','links','notes_fts')) OR (type = 'index' AND name = 'links_target')", [], |row| row.get(0),
+            )?;
+            if required != 5 {
+                return Err(Error::InvalidIndex);
+            }
+            tx.execute("INSERT INTO notes_fts(notes_fts) VALUES ('integrity-check')", [])?;
+        }
+        tx.commit()?;
+        Ok(Self { conn, path: path.to_owned() })
+    }
+
+    pub fn path(&self) -> &Path { &self.path }
+
+    pub fn reindex_note(&mut self, vault: &Vault, title: &str) -> Result<(), Error> {
+        let file = vault.resolve(title)?;
+        self.reindex_file(vault, &file)
+    }
+
+    pub(crate) fn reindex_file(&mut self, vault: &Vault, file: &NoteFile) -> Result<(), Error> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::store(&tx, vault, file)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn store(tx: &Transaction<'_>, vault: &Vault, file: &NoteFile) -> Result<(), Error> {
+        let body = vault.read_file(file)?;
+        let title = &file.title;
+        let Fingerprint { mtime, size } = file.fingerprint;
+        let id: i64 = tx.query_row(
+            "INSERT INTO notes(title, mtime, size) VALUES (?1, ?2, ?3)
+             ON CONFLICT(title) DO UPDATE SET title = excluded.title, mtime = excluded.mtime, size = excluded.size
+             RETURNING id",
+            params![title, mtime, size], |row| row.get(0),
+        )?;
+        tx.execute("DELETE FROM tags WHERE note_id = ?", [id])?;
+        tx.execute("DELETE FROM links WHERE source_id = ?", [id])?;
+        tx.execute("DELETE FROM notes_fts WHERE rowid = ?", [id])?;
+        for tag in parser::extract_tags(&body) {
+            tx.execute("INSERT INTO tags(note_id, tag) VALUES (?1, ?2)", params![id, title_key(&tag)])?;
+        }
+        for target in parser::extract_links(&body) {
+            tx.execute("INSERT INTO links(source_id, target_title) VALUES (?1, ?2)", params![id, title_key(&target)])?;
+        }
+        tx.execute("INSERT INTO notes_fts(rowid, title, body) VALUES (?1, ?2, ?3)", params![id, title, body])?;
+        Ok(())
+    }
+
+    pub fn remove_note(&mut self, title: &str) -> Result<bool, Error> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let removed = Self::remove(&tx, title)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    fn remove(tx: &Transaction<'_>, title: &str) -> Result<bool, Error> {
+        // An old-path event must not remove a new note after a case-only rename.
+        let id: Option<i64> = tx.query_row("SELECT id FROM notes WHERE title = ? COLLATE BINARY", [title], |row| row.get(0)).optional()?;
+        if let Some(id) = id {
+            tx.execute("DELETE FROM notes_fts WHERE rowid = ?", [id])?;
+            tx.execute("DELETE FROM notes WHERE id = ?", [id])?;
+        }
+        Ok(id.is_some())
+    }
+
+    pub fn rebuild(&mut self, vault: &Vault) -> Result<(), Error> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch("DELETE FROM notes_fts; DELETE FROM notes;")?;
+        for file in vault.list()? {
+            Self::store(&tx, vault, &file)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn sync_with_vault(&mut self, vault: &Vault) -> Result<Changes, Error> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut previous = {
+            let mut stmt = tx.prepare("SELECT title, mtime, size FROM notes")?;
+            stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, Fingerprint { mtime: row.get(1)?, size: row.get(2)? })))?
+                .collect::<Result<BTreeMap<_, _>, _>>()?
+        };
+        let modified: Vec<_> = vault.list()?.into_iter().filter(|file| {
+            previous.remove(&file.title) != Some(file.fingerprint)
+        }).collect();
+        let mut changes = Changes::default();
+        for (title, _) in previous {
+            Self::remove(&tx, &title)?;
+            changes.removed.push(title);
+        }
+        for file in modified {
+            Self::store(&tx, vault, &file)?;
+            changes.changed.push(file.title);
+        }
+        tx.commit()?;
+        Ok(changes)
+    }
+
+    pub fn search(&self, query: &str) -> Result<Vec<SearchHit>, Error> {
+        let sanitized = query.replace('\0', " ").split_whitespace()
+            .map(|word| format!("\"{}\"*", word.replace('"', "\"\"")))
+            .collect::<Vec<_>>().join(" ");
+        if sanitized.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT title, snippet(notes_fts, 1, '', '', '…', 16)
+             FROM notes_fts WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts), title COLLATE NOCASE",
+        )?;
+        Ok(stmt.query_map([sanitized], |row| Ok(SearchHit { title: row.get(0)?, snippet: row.get(1)? }))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub fn list_notes(&self) -> Result<Vec<NoteSummary>, Error> {
+        let mut stmt = self.conn.prepare("SELECT title, mtime FROM notes ORDER BY mtime DESC, title COLLATE NOCASE")?;
+        Ok(stmt.query_map([], |row| Ok(NoteSummary { title: row.get(0)?, mtime: row.get::<_, i64>(1)?.div_euclid(1_000_000) }))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub fn list_tags(&self) -> Result<Vec<TagCount>, Error> {
+        let mut stmt = self.conn.prepare("SELECT tag, count(*) AS n FROM tags GROUP BY tag ORDER BY n DESC, tag")?;
+        Ok(stmt.query_map([], |row| Ok(TagCount { tag: row.get(0)?, count: row.get(1)? }))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub fn notes_by_tag(&self, tag: &str) -> Result<Vec<String>, Error> {
+        self.titles("SELECT title FROM notes JOIN tags ON tags.note_id = notes.id WHERE tag = ? ORDER BY title COLLATE NOCASE", tag)
+    }
+
+    pub fn backlinks(&self, title: &str) -> Result<Vec<String>, Error> {
+        self.titles("SELECT title FROM notes JOIN links ON links.source_id = notes.id WHERE target_title = ? ORDER BY title COLLATE NOCASE", title)
+    }
+
+    fn titles(&self, sql: &str, filter: &str) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare(sql)?;
+        Ok(stmt.query_map([title_key(filter)], |row| row.get(0))?.collect::<Result<_, _>>()?)
+    }
+}
