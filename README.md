@@ -1,0 +1,89 @@
+# Notetaker
+
+A minimal desktop app for Markdown notes, plus a `notes` CLI so local AI agents can read and write the same notes.
+
+Notes are plain `.md` files in a folder you choose (the vault). The files are the source of truth; a SQLite index is only a cache and is rebuilt when needed. The interface is in Spanish.
+
+Built with Tauri 2 (Rust), Svelte 5, TypeScript, CodeMirror 6 and SQLite FTS5.
+
+## Features
+
+- **Live preview editor**: Markdown markup is hidden except on the line you are editing. Headings, checkboxes, images, tables, code blocks and horizontal rules render inline. `Cmd/Ctrl+E` toggles the raw source.
+- **Links and tags**: `[[Note title]]` links (`Cmd/Ctrl`+click to open, broken links create the note) and inline `#tags`, both autocompleted while typing. Backlinks are listed under each note.
+- **Folders**: notes can live in nested folders. Titles are unique across the vault, so links keep working when a note moves.
+- **Search** (`Cmd/Ctrl+K`): full-text search with `t:` (tag), `f:` (folder) and `s:` (source) prefix filters and keyboard completion.
+- **Daily notes** (`Cmd/Ctrl+D`): `Diario/<year>/<month>/<dd-mm-yyyy>.md`.
+- **Templates**: notes in `Plantillas/` with `{{date}}`, `{{time}}`, `{{title}}` and `{{yesterday}}` variables. `Plantillas/Diario` is used for daily notes.
+- **Tasks** (`Cmd/Ctrl+T`): every `- [ ]` across the vault, grouped by note, with filters. Checking a task edits only that line.
+- **Pasted images** are saved to `attachments/`.
+- **Metadata**: each note records `source` (`app` or `agent`), `created`, `updated` and `updated_by` in its frontmatter, so you can tell what an agent wrote.
+- **Trash**: deleted notes move to `.papelera/<YYYY-MM>/`. Months before the current one are emptied automatically.
+- **Right-click menus** for formatting text and for note actions (open, rename, move, delete). `Cmd/Ctrl+?` lists every shortcut.
+
+## Requirements
+
+- Node.js 20.19+ or 22.12+
+- Rust (stable) and the [Tauri 2 prerequisites](https://tauri.app/start/prerequisites/) for your platform
+
+## Run the app
+
+```bash
+npm install
+npm run tauri dev
+```
+
+On first launch, choose the folder to use as your vault.
+
+To build an installable app:
+
+```bash
+npm run tauri build
+```
+
+## The `notes` CLI
+
+The CLI picks the vault from `--vault <path>`, then the `NOTES_VAULT` environment variable, then the folder you chose in the app. Install it with:
+
+```bash
+cargo install --path src-tauri --bin notes
+```
+
+| Command | What it does |
+|---|---|
+| `notes create "<title>" [--folder F] [--template T]` | Create a note with stdin as content |
+| `notes append "<title>" [--folder F]` | Append stdin to a note, creating it if missing |
+| `notes read "<title>"` | Print a note |
+| `notes search "<query>"` | Search; prints `<title>\t<snippet>` per result |
+| `notes backlinks "<title>"` | Notes that link to it |
+| `notes tags` | Tags with their counts |
+| `notes move "<title>" "<folder>"` | Move a note (`""` is the vault root) |
+| `notes delete "<title>"` | Move a note to the trash |
+| `notes daily` / `notes daily append` | Print today's daily-note title / append stdin to it |
+| `notes tasks "<query>"` / `notes done "<title>" <line>` | List tasks / check one |
+
+Content is always read from stdin:
+
+```bash
+notes append "Ideas" <<'EOF'
+- Try the new search filters #notetaker
+EOF
+```
+
+Errors are printed as `error: ...` on stderr with exit code 1. Notes written by the CLI are marked `source: agent`.
+
+`skills/notes/SKILL.md` is a ready-made skill that teaches a local agent to use the CLI.
+
+## Development
+
+```bash
+npm run check                    # svelte-check + TypeScript
+npm test                         # Vitest
+cd src-tauri && cargo test       # Rust unit, integration and CLI tests
+cd src-tauri && cargo clippy --all-targets
+```
+
+`PLAN.md` describes the design. `odd/tasks/` holds the specs and work logs for each feature.
+
+## License
+
+[MIT](LICENSE)
