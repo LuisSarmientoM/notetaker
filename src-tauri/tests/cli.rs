@@ -319,3 +319,12 @@ fn move_changes_the_folder_and_keeps_links() {
     assert!(env.file("Plan").is_file());
     env.cmd(&["move", "Ghost", "x"]).assert().code(1).stdout("").stderr("error: note \"Ghost\" not found\n");
 }
+
+#[test]
+fn search_accepts_filters() {
+    let env = Env::new();
+    write(&env.file("A"), "palabra #proyecto");
+    write(&env.file("B"), "palabra");
+    env.cmd(&["search", "tag:proyecto palabra"]).assert().code(0).stdout("A\tpalabra #proyecto\n").stderr("");
+    env.cmd(&["search", "tag:proyecto"]).assert().code(0).stdout("A\t\n").stderr("");
+}

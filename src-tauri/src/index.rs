@@ -261,18 +261,72 @@ impl Index {
         Ok(changes)
     }
 
+    /// Search words and AND-combined `tag:value` (or `#value`), `folder:value`,
+    /// and `source:value` filters. Double quotes keep spaces in a value.
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>, Error> {
-        let sanitized = query.replace('\0', " ").split_whitespace()
-            .map(|word| format!("\"{}\"*", word.replace('"', "\"\"")))
-            .collect::<Vec<_>>().join(" ");
-        if sanitized.is_empty() {
-            return Ok(Vec::new());
+        let query = query.replace('\0', " ");
+        let mut quoted = false;
+        let tokens = query.split(|ch: char| {
+            if ch == '"' {
+                quoted = !quoted;
+            }
+            !quoted && ch.is_whitespace()
+        });
+        let mut words = Vec::new();
+        let mut conditions = Vec::new();
+        let mut values = Vec::new();
+        for token in tokens.filter(|token| !token.is_empty()) {
+            let (prefix, value) = if let Some(tag) = token.strip_prefix('#') {
+                ("tag", tag)
+            } else {
+                token.split_once(':').unwrap_or(("", token))
+            };
+            let (condition, value) = match prefix {
+                p if p.eq_ignore_ascii_case("tag") => {
+                    let tag = value.replace('"', "");
+                    let tag = tag.strip_prefix('#').unwrap_or(&tag);
+                    ("EXISTS (SELECT 1 FROM tags WHERE note_id = notes.id AND tag = ?)", title_key(tag))
+                }
+                p if p.eq_ignore_ascii_case("folder") => {
+                    let folder = value.replace('"', "");
+                    let folder = folder.trim_matches('/');
+                    if folder.is_empty() {
+                        continue;
+                    }
+                    // Include the slash to match whole segments, with no wildcard interpretation.
+                    ("instr(lower(notes.path), lower(?)) = 1", format!("{folder}/"))
+                }
+                p if p.eq_ignore_ascii_case("source") => {
+                    ("notes.source = ? COLLATE NOCASE", value.replace('"', ""))
+                }
+                _ => {
+                    words.push(format!("\"{}\"*", token.replace('"', "\"\"")));
+                    continue;
+                }
+            };
+            if !value.is_empty() {
+                conditions.push(condition);
+                values.push(value);
+            }
         }
-        let mut stmt = self.conn.prepare(
-            "SELECT title, snippet(notes_fts, 1, '', '', '…', 16)
-             FROM notes_fts WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts), title COLLATE NOCASE",
-        )?;
-        Ok(stmt.query_map([sanitized], |row| Ok(SearchHit { title: row.get(0)?, snippet: row.get(1)? }))?
+
+        let (select, order) = if words.is_empty() {
+            if conditions.is_empty() {
+                return Ok(Vec::new());
+            }
+            ("SELECT notes.title, '' FROM notes", "notes.mtime DESC, notes.title COLLATE NOCASE")
+        } else {
+            conditions.push("notes_fts MATCH ?");
+            values.push(words.join(" "));
+            (
+                "SELECT notes.title, snippet(notes_fts, 1, '', '', '…', 16)
+                 FROM notes_fts JOIN notes ON notes.id = notes_fts.rowid",
+                "bm25(notes_fts), notes.title COLLATE NOCASE",
+            )
+        };
+        let sql = format!("{select} WHERE {} ORDER BY {order}", conditions.join(" AND "));
+        let mut stmt = self.conn.prepare(&sql)?;
+        Ok(stmt.query_map(rusqlite::params_from_iter(values), |row| Ok(SearchHit { title: row.get(0)?, snippet: row.get(1)? }))?
             .collect::<Result<_, _>>()?)
     }
 
