@@ -1,7 +1,7 @@
 use crate::index::{Index, NoteSummary, SearchHit, TagCount};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
-use crate::{config, meta};
+use crate::{config, meta, template};
 use chrono::Local;
 use serde::Serialize;
 use notify::RecommendedWatcher;
@@ -129,12 +129,17 @@ pub(crate) fn save_note(state: State<'_, Backend>, title: String, body: String) 
     })
 }
 
-/// `location` is a title or `folder/sub/Title`; returns the created title.
+/// `location` is a title or `folder/sub/Title`; `template` names a note in
+/// Plantillas/ to start from. Returns the created title.
 #[tauri::command]
-pub(crate) fn create_note(state: State<'_, Backend>, location: String) -> Result<String, String> {
+pub(crate) fn create_note(state: State<'_, Backend>, location: String, template: Option<String>) -> Result<String, String> {
     state.with_vault(|active| {
         let (folder, title) = vault::split_location(&location);
-        let file = active.vault.create_in(folder, title, &meta::stamp_new("", APP, &meta::now())).map_err(message)?;
+        let body = match template.as_deref().filter(|name| !name.trim().is_empty()) {
+            Some(name) => template::note_body(&active.vault, name, title.trim(), Local::now().naive_local()).map_err(message)?,
+            None => String::new(),
+        };
+        let file = active.vault.create_in(folder, title, &meta::stamp_new(&body, APP, &meta::now())).map_err(message)?;
         active.index.reindex_file(&active.vault, &file).map_err(message)?;
         Ok(file.title)
     })
@@ -144,9 +149,9 @@ pub(crate) fn create_note(state: State<'_, Backend>, location: String) -> Result
 #[tauri::command]
 pub(crate) fn open_daily(state: State<'_, Backend>) -> Result<String, String> {
     state.with_vault(|active| {
-        let date = Local::now().date_naive();
-        let content = meta::stamp_new("", APP, &meta::now());
-        let (file, created) = active.vault.open_or_create_daily(date, &content).map_err(message)?;
+        let now = Local::now().naive_local();
+        let content = meta::stamp_new(&template::daily_body(&active.vault, now).map_err(message)?, APP, &meta::now());
+        let (file, created) = active.vault.open_or_create_daily(now.date(), &content).map_err(message)?;
         if created {
             active.index.reindex_file(&active.vault, &file).map_err(message)?;
         }
@@ -178,6 +183,12 @@ pub(crate) fn rename_note(state: State<'_, Backend>, old: String, new: String) -
         active.index.sync_with_vault(&active.vault).map_err(message)?;
         Ok(title)
     })
+}
+
+/// Template names in Plantillas/, for the new-note picker.
+#[tauri::command]
+pub(crate) fn list_templates(state: State<'_, Backend>) -> Result<Vec<String>, String> {
+    state.with_vault(|active| template::list(&active.vault).map_err(message))
 }
 
 #[tauri::command]

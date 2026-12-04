@@ -1,4 +1,4 @@
-use crate::{meta, parser, vault};
+use crate::{meta, parser, template, vault};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -9,7 +9,11 @@ use std::path::{Path, PathBuf};
 use vault::{Fingerprint, NoteFile, Vault, title_key};
 
 /// Bump when the schema changes: an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 4;
+/// Excludes notes in Plantillas/ (keys are lowercase; see `template::FOLDER`).
+const NOT_TEMPLATE: &str = "notes.folder_key != 'plantillas' AND instr(notes.folder_key, 'plantillas/') != 1";
+
+// 5: notes in Plantillas/ are stored without tags or full-text rows.
+const SCHEMA_VERSION: i64 = 5;
 const SCHEMA: &str = "
 PRAGMA user_version = 4;
 CREATE TABLE notes (
@@ -210,13 +214,17 @@ impl Index {
         tx.execute("DELETE FROM tags WHERE note_id = ?", [id])?;
         tx.execute("DELETE FROM links WHERE source_id = ?", [id])?;
         tx.execute("DELETE FROM notes_fts WHERE rowid = ?", [id])?;
-        for tag in parser::extract_tags(body) {
+        // Templates stay listed (and can link) but never show up in search or tags.
+        let is_template = template::is_template_folder(&file.folder());
+        for tag in parser::extract_tags(body).into_iter().filter(|_| !is_template) {
             tx.execute("INSERT INTO tags(note_id, tag) VALUES (?1, ?2)", params![id, title_key(&tag)])?;
         }
         for target in parser::extract_links(body) {
             tx.execute("INSERT INTO links(source_id, target_title) VALUES (?1, ?2)", params![id, title_key(&target)])?;
         }
-        tx.execute("INSERT INTO notes_fts(rowid, title, body) VALUES (?1, ?2, ?3)", params![id, title, body])?;
+        if !is_template {
+            tx.execute("INSERT INTO notes_fts(rowid, title, body) VALUES (?1, ?2, ?3)", params![id, title, body])?;
+        }
         Ok(())
     }
 
@@ -329,6 +337,7 @@ impl Index {
             if conditions.is_empty() {
                 return Ok(Vec::new());
             }
+            conditions.push(NOT_TEMPLATE);
             ("SELECT notes.title, '' FROM notes", "notes.mtime DESC, notes.title COLLATE NOCASE")
         } else {
             conditions.push("notes_fts MATCH ?");

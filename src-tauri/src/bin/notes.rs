@@ -3,8 +3,9 @@
 //! Note content is always read from stdin. Every write goes through `vault`
 //! (title validation + atomic write) and then reindexes that note.
 
+use chrono::Local;
 use clap::{Parser, Subcommand};
-use notetaker_lib::{config, index::Index, meta, vault};
+use notetaker_lib::{config, daily::daily_location, index::Index, meta, template, vault};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -28,6 +29,9 @@ enum Command {
         /// Vault-relative folder, created if missing (for example `Proyectos/Atlas`)
         #[arg(long, value_name = "FOLDER", default_value = "")]
         folder: String,
+        /// Start from a template in Plantillas/; stdin (optional) is appended after it
+        #[arg(long, value_name = "NAME")]
+        template: Option<String>,
     },
     /// Append stdin to a note in any folder, creating it if missing
     Append {
@@ -50,6 +54,17 @@ enum Command {
     Backlinks { title: String },
     /// All tags with their count: one `<tag>\t<count>` line per tag
     Tags,
+    /// Print today's daily-note title (`dd-mm-yyyy`); `daily append` writes to it
+    Daily {
+        #[command(subcommand)]
+        action: Option<DailyAction>,
+    },
+}
+
+#[derive(Subcommand)]
+enum DailyAction {
+    /// Append stdin to today's daily note, creating it from Plantillas/Diario if missing
+    Append,
 }
 
 /// Frontmatter `source` / `updated_by` for everything this CLI writes.
@@ -90,6 +105,25 @@ fn read_stdin() -> Result<String, String> {
     Ok(content)
 }
 
+/// Reads stdin, treating an interactive terminal as empty input.
+fn read_stdin_allow_empty() -> Result<String, String> {
+    let mut content = String::new();
+    if !io::IsTerminal::is_terminal(&io::stdin()) {
+        io::stdin().read_to_string(&mut content).map_err(|err| err.to_string())?;
+    }
+    Ok(content)
+}
+
+/// Appends `addition` to an existing note's body and stamps the edit.
+fn append_to(vault: &vault::Vault, existing: &vault::NoteFile, addition: &str) -> Result<vault::NoteFile, String> {
+    let current = vault.read(&existing.title).map_err(|e| e.to_string())?;
+    let body = meta::split(&current).1;
+    let joined = format!("{}\n\n{addition}", body.trim_end_matches(['\n', '\r']));
+    let birth = vault.created_time(existing).map(meta::format_time);
+    let stamped = meta::stamp_edit(&meta::replace_body(&current, &joined), AGENT, &meta::now(), birth.as_deref());
+    vault.write(&existing.title, &stamped).map_err(|e| e.to_string())
+}
+
 fn open_index(vault: &vault::Vault) -> Result<Index, String> {
     let dir = config::index_dir(None).map_err(|e| e.to_string())?;
     Index::open(&dir, vault.path()).map_err(|e| e.to_string())
@@ -101,10 +135,19 @@ fn run(cli: Cli) -> Result<(), String> {
     let mut print = |s: &str| out.write_all(s.as_bytes()).map_err(|e| e.to_string());
 
     match cli.command {
-        Command::Create { title, folder } => {
+        Command::Create { title, folder, template: name } => {
             vault::validate_title(&title).map_err(|e| e.to_string())?;
             vault::validate_folder(&folder).map_err(|e| e.to_string())?;
-            let content = meta::stamp_new(&read_stdin()?, AGENT, &meta::now());
+            let body = match name {
+                Some(name) => {
+                    let rendered = template::note_body(&vault, &name, title.trim(), Local::now().naive_local())
+                        .map_err(|e| e.to_string())?;
+                    let extra = read_stdin_allow_empty()?;
+                    if extra.is_empty() { rendered } else { format!("{}\n\n{extra}", rendered.trim_end_matches(['\n', '\r'])) }
+                }
+                None => read_stdin()?,
+            };
+            let content = meta::stamp_new(&body, AGENT, &meta::now());
             let file = vault.create_in(&folder, &title, &content).map_err(|e| e.to_string())?;
             reindex(&vault, &file.title);
             print(&format!("created: {}\n", location(&file.folder(), title.trim())))
@@ -122,12 +165,7 @@ fn run(cli: Cli) -> Result<(), String> {
                                 existing.title, folder_label(&actual), folder_label(requested)));
                         }
                     }
-                    let current = vault.read(&existing.title).map_err(|e| e.to_string())?;
-                    let body = meta::split(&current).1;
-                    let joined = format!("{}\n\n{addition}", body.trim_end_matches(['\n', '\r']));
-                    let birth = vault.created_time(&existing).map(meta::format_time);
-                    let stamped = meta::stamp_edit(&meta::replace_body(&current, &joined), AGENT, &meta::now(), birth.as_deref());
-                    (vault.write(&existing.title, &stamped).map_err(|e| e.to_string())?, "appended")
+                    (append_to(&vault, &existing, &addition)?, "appended")
                 }
                 Err(vault::Error::NotFound(_)) => {
                     let content = meta::stamp_new(&addition, AGENT, &meta::now());
@@ -163,6 +201,27 @@ fn run(cli: Cli) -> Result<(), String> {
                 print(&format!("{source}\n"))?;
             }
             Ok(())
+        }
+        Command::Daily { action: None } => {
+            let (_, title) = daily_location(Local::now().date_naive());
+            print(&format!("{title}\n"))
+        }
+        Command::Daily { action: Some(DailyAction::Append) } => {
+            let addition = read_stdin()?;
+            let now = Local::now().naive_local();
+            let (folder, title) = daily_location(now.date());
+            let (file, verb) = match vault.resolve(&title) {
+                Ok(existing) => (append_to(&vault, &existing, &addition)?, "appended"),
+                Err(vault::Error::NotFound(_)) => {
+                    let rendered = template::daily_body(&vault, now).map_err(|e| e.to_string())?;
+                    let body = if rendered.is_empty() { addition } else { format!("{}\n\n{addition}", rendered.trim_end_matches(['\n', '\r'])) };
+                    let content = meta::stamp_new(&body, AGENT, &meta::now());
+                    (vault.create_in(&folder, &title, &content).map_err(|e| e.to_string())?, "created")
+                }
+                Err(err) => return Err(err.to_string()),
+            };
+            reindex(&vault, &file.title);
+            print(&format!("{verb}: {title}\n"))
         }
         Command::Tags => {
             let index = synced_index(&vault)?;
