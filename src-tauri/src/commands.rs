@@ -174,17 +174,7 @@ pub(crate) fn rename_note(state: State<'_, Backend>, old: String, new: String) -
     state.with_vault(|active| {
         let moving = new.contains('/');
         let (folder, title) = vault::split_location(&new);
-        let title = vault::validate_title(title).map_err(message)?.to_owned();
-        if moving {
-            vault::validate_folder(folder).map_err(message)?;
-        }
-        let current = active.vault.resolve(&old).map_err(message)?;
-        if current.title != title {
-            active.vault.rename(&current.title, &title).map_err(message)?;
-        }
-        if moving {
-            active.vault.move_to(&title, folder).map_err(message)?;
-        }
+        let title = active.vault.relocate(&old, moving.then_some(folder), title).map_err(message)?;
         active.index.sync_with_vault(&active.vault).map_err(message)?;
         Ok(title)
     })

@@ -90,6 +90,113 @@ fn rename_keeps_the_folder_and_move_changes_only_the_folder() {
     assert_eq!(vault.read("Index").unwrap(), "see [[Plan v2]]");
 }
 
+#[cfg(unix)]
+#[test]
+fn create_rejects_symlinked_destination_folder() {
+    let root = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    fs::create_dir(root.path().join("nested")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("nested/escape")).unwrap();
+    let vault = Vault::new(root.path());
+
+    let result = vault.create_in("nested/escape/new", "Note", "body");
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert_eq!(result.unwrap_err().to_string(),
+        "invalid folder \"nested/escape/new\": segment \"escape\" is a symbolic link");
+    assert!(vault.list().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn move_rejects_symlinked_destination_folder() {
+    let root = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("escape")).unwrap();
+    let vault = Vault::new(root.path());
+    let original = vault.create("Note", "body").unwrap();
+
+    let result = vault.move_to("Note", "escape/new");
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert_eq!(result.unwrap_err().to_string(),
+        "invalid folder \"escape/new\": segment \"escape\" is a symbolic link");
+    assert_eq!(vault.resolve("Note").unwrap(), original);
+    assert_eq!(vault.read("Note").unwrap(), "body");
+}
+
+#[test]
+fn create_and_move_reject_non_directory_folder_segments() {
+    let root = tempdir().unwrap();
+    put(root.path(), "nested/file", "not a folder");
+    let vault = Vault::new(root.path());
+    let original = vault.create("Note", "body").unwrap();
+    let expected = "invalid folder \"nested/file/new\": segment \"file\" is not a folder";
+
+    assert_eq!(vault.create_in("nested/file/new", "New", "x").unwrap_err().to_string(), expected);
+    assert_eq!(vault.move_to("Note", "nested/file/new").unwrap_err().to_string(), expected);
+    assert_eq!(vault.list().unwrap(), vec![original]);
+    assert_eq!(vault.read("Note").unwrap(), "body");
+    assert_eq!(fs::read(root.path().join("nested/file")).unwrap(), b"not a folder");
+}
+
+#[test]
+fn relocate_checks_preconditions_before_renaming_or_moving() {
+    let root = tempdir().unwrap();
+    put(root.path(), "From/Old.md", "old [[Old]]");
+    put(root.path(), "Index.md", "see [[Old]]");
+    put(root.path(), "Elsewhere/Duplicate.md", "existing");
+    fs::create_dir_all(root.path().join("To/New.md")).unwrap();
+    let vault = Vault::new(root.path());
+    let before = listing(&vault);
+
+    for (folder, title, expected) in [
+        ("Missing", "a:b", "invalid title \"a:b\": contains forbidden character ':'"),
+        ("../Missing", "New", "invalid folder \"../Missing\": segment \"..\" cannot start with '.'"),
+        ("Missing", "duplicate", "a note titled \"duplicate\" already exists"),
+        ("To", "New", "a note titled \"New\" already exists"),
+    ] {
+        let result = vault.relocate("Old", Some(folder), title);
+        assert_eq!(listing(&vault), before);
+        assert_eq!(vault.read("Old").unwrap(), "old [[Old]]");
+        assert_eq!(vault.read("Index").unwrap(), "see [[Old]]");
+        assert_eq!(vault.read("Duplicate").unwrap(), "existing");
+        assert_eq!(result.unwrap_err().to_string(), expected);
+        assert!(!root.path().join("Missing").exists());
+        assert!(root.path().join("To/New.md").is_dir());
+        assert_eq!(fs::read_dir(root.path().join("To")).unwrap().count(), 1);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn relocate_rejects_a_symlinked_folder_without_renaming() {
+    let root = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("escape")).unwrap();
+    let vault = Vault::new(root.path());
+    let original = vault.create("Old", "old [[Old]]").unwrap();
+
+    let result = vault.relocate("Old", Some("escape/new"), "New");
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert_eq!(vault.list().unwrap(), vec![original]);
+    assert_eq!(vault.read("Old").unwrap(), "old [[Old]]");
+    assert_eq!(result.unwrap_err().to_string(),
+        "invalid folder \"escape/new\": segment \"escape\" is a symbolic link");
+}
+
+#[test]
+fn relocate_moves_and_renames_while_updating_all_links() {
+    let root = tempdir().unwrap();
+    put(root.path(), "From/Old.md", "self [[Old]]");
+    put(root.path(), "Index.md", "see [[old]]");
+    let vault = Vault::new(root.path());
+
+    assert_eq!(vault.relocate("old", Some("/To/ nested /"), " New ").unwrap(), "New");
+    assert_eq!(vault.resolve("New").unwrap().rel_path(), "To/nested/New.md");
+    assert_eq!(vault.read("New").unwrap(), "self [[New]]");
+    assert_eq!(vault.read("Index").unwrap(), "see [[New]]");
+    assert_eq!(fs::read_dir(root.path().join("From")).unwrap().count(), 0);
+}
+
 #[test]
 fn index_reports_folders_and_follows_external_moves() {
     let root = tempdir().unwrap();

@@ -102,26 +102,36 @@ enum Op<'a> {
 fn apply(markdown: &str, ops: &[Op<'_>]) -> String {
     let (block, body) = split(markdown);
     let newline = if markdown.starts_with("---\r\n") { "\r\n" } else { "\n" };
-    let mut lines: Vec<String> = block.map(|block| block.lines().map(str::to_owned).collect()).unwrap_or_default();
+    let mut lines: Vec<String> = block
+        .map(|block| block.split_inclusive('\n').map(str::to_owned).collect())
+        .unwrap_or_default();
     for op in ops {
         let (key, value, replace) = match *op {
             Op::Set(key, value) => (key, value, true),
             Op::IfMissing(key, value) => (key, value, false),
         };
         match lines.iter().position(|line| key_of(line) == Some(key)) {
-            Some(index) if replace => lines[index] = format!("{key}: {value}"),
+            Some(index) if replace => {
+                let line = &lines[index];
+                let terminator = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+                lines[index] = format!("{key}: {value}{terminator}");
+            }
             Some(_) => (),
-            None => lines.push(format!("{key}: {value}")),
+            None => lines.push(format!("{key}: {value}{newline}")),
         }
     }
     let mut out = format!("---{newline}");
+    let opening_len = out.len();
     for line in lines {
         out.push_str(&line);
-        out.push_str(newline);
     }
-    out.push_str("---");
-    out.push_str(newline);
-    out.push_str(body);
+    if let Some(block) = block {
+        out.push_str(&markdown[opening_len + block.len()..]);
+    } else {
+        out.push_str("---");
+        out.push_str(newline);
+        out.push_str(body);
+    }
     out
 }
 

@@ -158,6 +158,24 @@ impl Vault {
         self.path.join(rel)
     }
 
+    /// Checks existing components without following symlinks. A missing prefix
+    /// means the remaining components will be created by the caller.
+    fn check_folder(&self, folder: &str, normalized: &str) -> Result<(), Error> {
+        let mut prefix = self.path.clone();
+        for segment in normalized.split('/').filter(|segment| !segment.is_empty()) {
+            prefix.push(segment);
+            let reason = match fs::symlink_metadata(&prefix) {
+                Ok(metadata) if metadata.is_symlink() => format!("segment {segment:?} is a symbolic link"),
+                Ok(metadata) if !metadata.is_dir() => format!("segment {segment:?} is not a folder"),
+                Ok(_) => continue,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+                Err(err) => return Err(err.into()),
+            };
+            return Err(Error::InvalidFolder { folder: folder.to_owned(), reason });
+        }
+        Ok(())
+    }
+
     /// Maps a filesystem path to a note title and vault-relative path, if the
     /// vault could have created that file there.
     pub(crate) fn event_note(&self, path: &Path) -> Option<(String, PathBuf)> {
@@ -249,11 +267,12 @@ impl Vault {
     /// Creates a note in a vault-relative folder, creating the folder if needed.
     pub fn create_in(&self, folder: &str, title: &str, content: &str) -> Result<NoteFile, Error> {
         let title = validate_title(title)?;
-        let folder = validate_folder(folder)?;
+        let normalized = validate_folder(folder)?;
         if self.lookup(title)?.is_some() {
             return Err(Error::AlreadyExists(title.to_owned()));
         }
-        let rel = Path::new(&folder).join(file_name(title));
+        self.check_folder(folder, &normalized)?;
+        let rel = Path::new(&normalized).join(file_name(title));
         let path = self.absolute(&rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -339,35 +358,89 @@ impl Vault {
     /// because titles are unique across the vault.
     pub fn move_to(&self, title: &str, folder: &str) -> Result<NoteFile, Error> {
         let file = self.resolve(title)?;
-        let folder = validate_folder(folder)?;
-        let rel = Path::new(&folder).join(file_name(&file.title));
+        let normalized = validate_folder(folder)?;
+        self.check_folder(folder, &normalized)?;
+        let rel = Path::new(&normalized).join(file_name(&file.title));
         if rel == file.path {
             return Ok(file);
         }
-        let target = self.absolute(&rel);
-        if fs::symlink_metadata(&target).is_ok() {
-            return Err(Error::AlreadyExists(file.title));
-        }
+        self.check_destination(&file, &rel, &file.title)?;
+        self.move_file(&file.path, &rel)?;
+        let metadata = fs::symlink_metadata(self.absolute(&rel))?;
+        Ok(NoteFile::from_metadata(file.title, rel, metadata)?)
+    }
+
+    fn move_file(&self, from: &Path, to: &Path) -> Result<(), Error> {
+        let target = self.absolute(to);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::rename(self.absolute(&file.path), &target)?;
-        let metadata = fs::symlink_metadata(&target)?;
-        Ok(NoteFile::from_metadata(file.title, rel, metadata)?)
+        fs::rename(self.absolute(from), target)?;
+        Ok(())
+    }
+
+    fn check_destination(&self, file: &NoteFile, rel: &Path, title: &str) -> Result<(), Error> {
+        if rel == file.path {
+            return Ok(());
+        }
+        let metadata = match fs::symlink_metadata(self.absolute(rel)) {
+            Ok(metadata) => metadata,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.into()),
+        };
+        // On case-insensitive filesystems the target of a case-only rename
+        // can resolve to the source. A separately named entry is still a collision.
+        if metadata.is_file() && title_key(title) == title_key(&file.title)
+            && let Some(parent) = rel.parent()
+            && Some(parent) == file.path.parent()
+        {
+            for entry in fs::read_dir(self.absolute(parent))? {
+                if Some(entry?.file_name().as_os_str()) == rel.file_name() {
+                    return Err(Error::AlreadyExists(title.to_owned()));
+                }
+            }
+            return Ok(());
+        }
+        Err(Error::AlreadyExists(title.to_owned()))
+    }
+
+    /// Moves and/or renames a note, checking both destination paths before
+    /// changing the filesystem. A title change also updates incoming links.
+    pub fn relocate(&self, old: &str, folder: Option<&str>, new: &str) -> Result<String, Error> {
+        let new = validate_title(new)?;
+        let dest = folder.map(|folder| {
+            let normalized = validate_folder(folder)?;
+            self.check_folder(folder, &normalized)?;
+            Ok::<_, Error>(normalized)
+        }).transpose()?;
+        self.relocate_file(self.resolve(old)?, dest.as_deref(), new)?;
+        Ok(new.to_owned())
     }
 
     pub fn rename(&self, old: &str, new: &str) -> Result<(), Error> {
         let file = self.resolve(old)?;
-        let new = validate_title(new)?;
-        if file.title == new {
-            return Ok(());
+        self.relocate_file(file, None, validate_title(new)?)
+    }
+
+    fn relocate_file(&self, file: NoteFile, folder: Option<&str>, new: &str) -> Result<(), Error> {
+        let moved = match folder {
+            Some(folder) => Path::new(folder).join(file_name(&file.title)),
+            None => file.path.clone(),
+        };
+        let renamed = moved.with_file_name(file_name(new));
+        self.check_destination(&file, &renamed, new)?;
+        if moved != renamed {
+            self.check_destination(&file, &moved, &file.title)?;
         }
+        if file.title == new {
+            return if moved == file.path { Ok(()) } else { self.move_file(&file.path, &moved) };
+        }
+
         let notes = self.list()?;
         if notes.iter().any(|note| note.title != file.title && title_key(&note.title) == title_key(new)) {
             return Err(Error::AlreadyExists(new.to_owned()));
         }
 
-        let renamed = file.path.with_file_name(file_name(new));
         // Read before changing any file so an unreadable note cannot cause a partial rename.
         let mut rewrites = Vec::new();
         for note in notes {
@@ -381,7 +454,10 @@ impl Vault {
                 rewrites.push((title, rel, rewritten));
             }
         }
-        fs::rename(self.absolute(&file.path), self.absolute(&renamed))?;
+        if moved != file.path {
+            self.move_file(&file.path, &moved)?;
+        }
+        fs::rename(self.absolute(&moved), self.absolute(&renamed))?;
         for (title, rel, content) in rewrites {
             self.write_file(title, rel, &content)?;
         }

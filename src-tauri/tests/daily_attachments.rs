@@ -45,6 +45,21 @@ fn creates_daily_note_in_year_and_month_folders() {
     assert_eq!(vault.resolve(&note.title).unwrap(), note);
 }
 
+#[cfg(unix)]
+#[test]
+fn daily_creation_rejects_a_symlinked_destination_folder() {
+    let dir = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("Diario")).unwrap();
+    let vault = Vault::new(dir.path());
+
+    let result = vault.open_or_create_daily(december(), "body");
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert_eq!(result.unwrap_err().to_string(),
+        "invalid folder \"Diario/2026/12\": segment \"Diario\" is a symbolic link");
+    assert!(vault.list().unwrap().is_empty());
+}
+
 #[test]
 fn saves_timestamped_attachments_with_lowercase_extensions_and_no_clobber() {
     let dir = tempdir().unwrap();

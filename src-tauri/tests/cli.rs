@@ -307,6 +307,40 @@ fn append_finds_a_note_in_any_folder() {
 }
 
 #[test]
+fn append_rejects_mismatched_folders_without_writing() {
+    for (actual, requested, stderr) in [
+        ("Diario", "/ Archivo /", "error: note \"Log\" is in folder \"Diario\", not \"Archivo\"\n"),
+        ("Diario", "", "error: note \"Log\" is in folder \"Diario\", not the vault root\n"),
+        ("", "Archivo", "error: note \"Log\" is in folder the vault root, not \"Archivo\"\n"),
+    ] {
+        let env = Env::new();
+        let dir = env.vault.path().join(actual);
+        fs::create_dir_all(&dir).unwrap();
+        let note = dir.join("Log.md");
+        write(&note, "original\r\nbytes");
+
+        env.cmd(&["append", "Log", "--folder", requested]).write_stdin("must not be saved").assert()
+            .code(1).stdout("").stderr(stderr);
+        assert_eq!(fs::read(&note).unwrap(), b"original\r\nbytes");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(env.files(), [if actual.is_empty() { "Log.md" } else { actual }]);
+        assert_eq!(fs::read_dir(env.home.path()).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn append_uses_a_matching_or_new_normalized_folder() {
+    let env = Env::new();
+    for (text, output) in [("first", "created: Log\n"), ("second", "appended: Log\n")] {
+        env.cmd(&["append", "Log", "--folder", "/Diario/ 2026 /"]).write_stdin(text).assert()
+            .code(0).stdout(output).stderr("");
+    }
+    assert_eq!(normalized(&env.vault.path().join("Diario/2026/Log.md")),
+        format!("{AGENT_NEW}first\n\nsecond"));
+    assert_eq!(env.files(), ["Diario"]);
+}
+
+#[test]
 fn move_changes_the_folder_and_keeps_links() {
     let env = Env::new();
     write(&env.file("Plan"), "plan body");

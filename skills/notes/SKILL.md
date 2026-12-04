@@ -25,8 +25,8 @@ The user's notes are Markdown files managed by the `notes` CLI. Use only this CL
   ```
 
 - Titles cannot contain `/ \ : * ? " < > |` and are unique across the whole vault, whatever the folder.
-- Put a new note in a folder with `--folder "Proyectos/Atlas"` (created if missing). `notes move "<title>" "<folder>"` moves an existing note (`""` is the vault root); links keep working.
-- The CLI adds frontmatter on its own (`source: agent`, `created`, `updated`, `updated_by: agent`). Do not write those fields yourself.
+- Put a new note in a folder with `--folder "Proyectos/Atlas"` (created if missing). If the note already exists, `append --folder` must match its current folder. `notes move "<title>" "<folder>"` moves an existing note (`""` is the vault root); links keep working.
+- New notes get `source: agent`, `created`, `updated`, and `updated_by: agent`. Appends update `updated` and `updated_by: agent` and never add a `source` to an existing note. Do not write those fields yourself.
 - Link related notes with `[[Title]]` and add tags inline as `#tag`.
 - Write concise Markdown: what happened, why it matters, and any command or path needed to reuse it.
 

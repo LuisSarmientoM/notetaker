@@ -32,9 +32,10 @@ enum Command {
     /// Append stdin to a note in any folder, creating it if missing
     Append {
         title: String,
-        /// Folder for the note if it has to be created
-        #[arg(long, value_name = "FOLDER", default_value = "")]
-        folder: String,
+        /// Must match an existing note's folder; otherwise sets the folder for a new note.
+        /// Use "" for the vault root.
+        #[arg(long, value_name = "FOLDER")]
+        folder: Option<String>,
     },
     /// Move a note to another folder (`""` is the vault root); links keep working
     Move { title: String, folder: String },
@@ -107,10 +108,17 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Append { title, folder } => {
             vault::validate_title(&title).map_err(|e| e.to_string())?;
-            vault::validate_folder(&folder).map_err(|e| e.to_string())?;
+            let folder = folder.as_deref().map(vault::validate_folder).transpose().map_err(|e| e.to_string())?;
             let addition = read_stdin()?;
             let (file, verb) = match vault.resolve(&title) {
                 Ok(existing) => {
+                    if let Some(requested) = folder.as_deref() {
+                        let actual = existing.folder();
+                        if actual != requested {
+                            return Err(format!("note {:?} is in folder {}, not {}",
+                                existing.title, folder_label(&actual), folder_label(requested)));
+                        }
+                    }
                     let current = vault.read(&existing.title).map_err(|e| e.to_string())?;
                     let body = meta::split(&current).1;
                     let joined = format!("{}\n\n{addition}", body.trim_end_matches(['\n', '\r']));
@@ -120,7 +128,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 }
                 Err(vault::Error::NotFound(_)) => {
                     let content = meta::stamp_new(&addition, AGENT, &meta::now());
-                    (vault.create_in(&folder, &title, &content).map_err(|e| e.to_string())?, "created")
+                    (vault.create_in(folder.as_deref().unwrap_or_default(), &title, &content).map_err(|e| e.to_string())?, "created")
                 }
                 Err(err) => return Err(err.to_string()),
             };
@@ -161,6 +169,10 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+fn folder_label(folder: &str) -> String {
+    if folder.is_empty() { "the vault root".to_owned() } else { format!("{folder:?}") }
 }
 
 fn location(folder: &str, title: &str) -> String {

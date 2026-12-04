@@ -29,6 +29,22 @@ fn edits_update_only_updated_fields_and_preserve_everything_else() {
 }
 
 #[test]
+fn stamping_preserves_mixed_newline_unknown_fields() {
+    let input = "---\r\nunknown: value\nlist:\r\n  - a\n---\r\nbody";
+    assert_eq!(meta::stamp_edit(input, "agent", "now", None),
+        "---\r\nunknown: value\nlist:\r\n  - a\nupdated: now\r\nupdated_by: agent\r\n---\r\nbody");
+}
+
+#[test]
+fn stamping_keeps_replaced_line_terminators_and_the_original_closing_line() {
+    for closing in ["...\n", "...\r\n", "...", "---"] {
+        let input = format!("---\r\nupdated: old\nupdated_by: app\r\n# comment\n{closing}");
+        assert_eq!(meta::stamp_edit(&input, "agent", "now", None),
+            format!("---\r\nupdated: now\nupdated_by: agent\r\n# comment\n{closing}"));
+    }
+}
+
+#[test]
 fn editing_a_note_without_frontmatter_adds_it_without_inventing_a_source() {
     assert_eq!(meta::stamp_edit("old body", "app", LATER, Some(NOW)),
         format!("---\ncreated: {NOW}\nupdated: {LATER}\nupdated_by: app\n---\nold body"));
