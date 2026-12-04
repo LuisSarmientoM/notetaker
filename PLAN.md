@@ -123,7 +123,7 @@ Backend → frontend event: `vault-changed` with payload `{changed: [title], rem
 - **Visual references** (guidance, not a spec): `docs/ui-references/idea-1.png`, `docs/ui-references/idea-2.png`. Elements taken from them:
   - Sidebar, top to bottom: app name with a `+` (new note) button on the right; search field with a magnifier icon and placeholder "Buscar notas"; "Todas las notas" section with the note list (active note highlighted with `--bg-active`); "Etiquetas" section with the tag list. Section headings use `--text-muted`.
   - The sidebar background (`--bg-sidebar`) is slightly lighter than the main panel (`--bg`), separated by a 1 px `--border` line.
-  - Main panel has no toolbar: only the save status ("Guardado", `--text-muted`) and the "Vista previa" toggle (`--link`) in the top-right corner.
+  - Main panel has no toolbar: only the save status ("Guardado", `--text-muted`) and the editor-mode control ("En vivo" / "Fuente" / "Lectura", live preview by default) in the top-right corner.
   - The note title is a large sans-serif heading at the top of a centered content column (max width ~720 px); it is the editable title used for rename.
   - The editor body uses a monospace font. CodeMirror decorates `[[links]]` with `--link` (and `--link-broken` when the target does not exist) and `#tags` with `--text-muted`, so the raw Markdown already reads like the preview.
   - Backlinks sit right under the note content as a collapsible line, "▸ N referencias a esta nota" (singular for 1), collapsed by default; expanding it lists the linking notes.
@@ -133,7 +133,11 @@ Backend → frontend event: `vault-changed` with payload `{changed: [title], rem
   |---|---|
   | `Cmd/Ctrl+N` | New note |
   | `Cmd/Ctrl+K` | Focus search |
-  | `Cmd/Ctrl+E` | Toggle editor / preview |
+  | `Cmd/Ctrl+E` | Toggle raw source / last mode (live preview or read-only) |
+  | `Cmd/Ctrl+B` | Show / hide sidebar |
+  | `Cmd/Ctrl+D` | Daily note (from `Plantillas/Diario` when present) |
+  | `Cmd/Ctrl+T` | Tasks panel |
+  | `Cmd/Ctrl+?` | Keyboard shortcuts help (also the bottom-left `?` button) |
 
 - **Preview:**
   - `[[Title]]` navigates to that note.

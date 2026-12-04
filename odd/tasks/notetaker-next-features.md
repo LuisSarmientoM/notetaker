@@ -19,9 +19,9 @@ Plan source: Engram observation #6738 (`notetaker/plan-next-features`). User dec
 - [x] T2 — S1 — inline — UI: template picker in new-note form — commit 5d0d4c7 (GUI check pending)
 - [x] T3 — S4, S5 — inline — backend: tasks table, query with filters, toggle with line check, CLI `tasks`/`done` (test-first; Risk item 1, independent verify) — commits 4c44db8, 3198da8
 - [x] T4 — S4 — writer — UI: tasks panel (Cmd+T), toggle, open at line — commit 289aef7 (GUI check pending)
-- [ ] T5 — S6 — inline — UI: live preview decorations, Cmd+E raw toggle, fallback setting
+- [x] T5 — S6 — writer — UI: live preview decorations, Cmd+E raw toggle, fallback setting — commit 75e9c46 (GUI check pending)
 - [x] T6 — S7 — writer — UI: shortcuts help button + Cmd+? — commit 289aef7 (GUI check pending)
-- [ ] T7 — all — inline — skill/docs update, full checks, verification
+- [x] T7 — all — inline — skill/docs update, full checks, verification — commits e92f96c and this docs commit
 
 ## Log
 
@@ -31,3 +31,4 @@ Plan source: Engram observation #6738 (`notetaker/plan-next-features`). User dec
 - L4: T1 9934ce4, T2 5d0d4c7, T3 4c44db8. Rust suite green (new: templates 7, cli_templates 8, tasks 10, cli_tasks 4), clippy clean, svelte-check 0/0.
 - L5: Independent verify of T3: S3 met, S5 met, S4 unmet — a task line whose trailing whitespace changed after indexing was still toggled instead of failing with "la nota cambió" (text was trimmed). Fixed in 3198da8: task text is now the exact rest of the line after one separator; regression test added. Not verified: migration from a real pre-existing schema-4/5 index (only synthetic version bumps were probed).
 - L6: Context backstop reached; T4+T6 delegated to one worker (disjoint from src-tauri). Worker used `npm test -- --no-cache` and a temp `--outDir` build to keep outputs out of the tree. svelte-check 0/0, vitest 100 passed (parent re-ran). Commit 289aef7. Slice note: branch is past the ~400-line review slice; T1-T4/T6 are separate commits (9934ce4, 5d0d4c7, 4c44db8, 3198da8, 289aef7) so they can be reviewed or split into chained PRs when publishing.
+- L7: T5 by worker: modes En vivo (default) / Fuente / Lectura persisted in localStorage; Cmd+E toggles source ↔ last non-source mode. Parent re-ran final checks: svelte-check 0/0, vitest 117 passed, vite build OK, cargo test 114 passed 0 failed, clippy 0 warnings. PLAN.md shortcuts/controls updated. Pending: manual GUI check of T2, T4, T5, T6; migration from a real pre-existing schema-4/5 index unverified.
