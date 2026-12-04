@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import { api, type SearchResult } from '../lib/api'
-  import { applyFilterSuggestion, filterAtCursor, filterSuggestions, recentNotes, wrapSelection } from '../lib/search'
+  import { applyFilterSuggestion, filterAtCursor, filterSuggestions, paletteKey, recentNotes, wrapSelection } from '../lib/search'
   import { notes, tags, titleKey } from '../lib/stores'
 
   let { initialQuery, refreshVersion, onSelect, onClose }: {
@@ -67,6 +67,10 @@
     return `${listId}-${index}`
   }
 
+  function suggestionId(index: number) {
+    return `${suggestionListId}-${index}`
+  }
+
   function syncCursor() {
     const next = input.selectionStart === input.selectionEnd ? input.selectionStart : null
     if (next === cursor) return
@@ -85,8 +89,13 @@
 
   async function navigate(event: KeyboardEvent) {
     if (event.isComposing) return
-    if (event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && token && activeSuggestion >= 0) {
-      event.preventDefault()
+    const action = paletteKey(event, token && activeSuggestion >= 0 ? suggestions.length : 0)
+    if (action === null) return
+    event.preventDefault()
+    if (action === 'suggestion-next' || action === 'suggestion-prev') {
+      suggestionSelection = wrapSelection(activeSuggestion, action === 'suggestion-next' ? 1 : -1, suggestions.length)
+      document.getElementById(suggestionId(suggestionSelection))?.scrollIntoView({ block: 'nearest' })
+    } else if (action === 'suggestion-accept' && token) {
       const completed = applyFilterSuggestion(query, token, suggestions[activeSuggestion])
       query = completed.query
       cursor = completed.cursor
@@ -94,13 +103,11 @@
       suggestionSelection = 0
       await tick()
       input.setSelectionRange(completed.cursor, completed.cursor)
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
+    } else if (action === 'result-next' || action === 'result-prev') {
       if (activeIndex < 0) return
-      selection = wrapSelection(activeIndex, event.key === 'ArrowDown' ? 1 : -1, results.length)
+      selection = wrapSelection(activeIndex, action === 'result-next' ? 1 : -1, results.length)
       document.getElementById(optionId(selection))?.scrollIntoView({ block: 'nearest' })
-    } else if (event.key === 'Enter') {
-      event.preventDefault()
+    } else if (action === 'result-open') {
       const result = results[activeIndex]
       if (result) onSelect(result.title)
     }
@@ -119,16 +126,19 @@
       oninput={updateQuery} onselect={syncCursor} onclick={syncCursor} onkeyup={syncCursor}
       onkeydown={navigate} placeholder="Buscar notas…" aria-label="Buscar notas"
       role="combobox" aria-expanded="true" aria-controls={suggestions.length ? `${listId} ${suggestionListId}` : listId} aria-autocomplete="list"
-      aria-describedby="search-help" aria-activedescendant={activeIndex < 0 ? undefined : optionId(activeIndex)} />
+      aria-describedby="search-help"
+      aria-activedescendant={suggestions.length && activeSuggestion >= 0 ? suggestionId(activeSuggestion) : activeIndex < 0 ? undefined : optionId(activeIndex)} />
     {#if suggestions.length}
       <ul class="suggestions" id={suggestionListId} role="listbox" aria-label="Sugerencias de filtros">
         {#each suggestions as value, index (value)}
-          <li role="option" aria-selected={activeSuggestion === index}
-            onmouseenter={() => { suggestionSelection = index }}>{value}</li>
+          <!-- svelte-ignore a11y_click_events_have_key_events (Keyboard selection stays on the combobox via aria-activedescendant.) -->
+          <li id={suggestionId(index)} role="option" aria-selected={activeSuggestion === index}
+            onmouseenter={() => { suggestionSelection = index }}
+            onclick={() => { suggestionSelection = index; void navigate(new KeyboardEvent('keydown', { key: 'Tab' })) }}>{value}</li>
         {/each}
       </ul>
     {/if}
-    <p class="help" id="search-help">t:proyecto · f:Diario · s:agent · Tab completa</p>
+    <p class="help" id="search-help">t:proyecto · f:Diario · s:agent · ↑↓ y Enter o Tab completan</p>
     <ul id={listId} role="listbox" aria-label="Resultados" aria-busy={Boolean(text && !settled)}>
       {#each results as { title, folder, source, snippet }, index (title)}
         <!-- svelte-ignore a11y_click_events_have_key_events (Keyboard selection stays on the combobox via aria-activedescendant.) -->

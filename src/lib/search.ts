@@ -76,3 +76,20 @@ export function applyFilterSuggestion(query: string, token: FilterToken, value: 
   const after = query.slice(token.end)
   return { query: before + (after.startsWith(' ') ? after : ' ' + after), cursor: before.length + 1 }
 }
+
+export type PaletteKey =
+  | 'suggestion-next' | 'suggestion-prev' | 'suggestion-accept'
+  | 'result-next' | 'result-prev' | 'result-open'
+
+type KeyLike = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>
+
+/** What a key does in the search palette; filter suggestions take the arrows and Enter while shown. */
+export function paletteKey(event: KeyLike, suggestionCount: number): PaletteKey | null {
+  const modified = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
+  const suggesting = suggestionCount > 0
+  if (event.key === 'Tab') return suggesting && !modified ? 'suggestion-accept' : null
+  if (event.key === 'ArrowDown') return suggesting ? 'suggestion-next' : 'result-next'
+  if (event.key === 'ArrowUp') return suggesting ? 'suggestion-prev' : 'result-prev'
+  if (event.key === 'Enter') return suggesting ? 'suggestion-accept' : 'result-open'
+  return null
+}

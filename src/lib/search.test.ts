@@ -74,3 +74,23 @@ describe('search filter completion', () => {
     expect(search.filterAtCursor('t:postgres ', 11)).toBeNull()
   })
 })
+
+describe('paletteKey', () => {
+  const plain = { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false }
+  it('moves through filter suggestions while they are shown', () => {
+    expect(search.paletteKey({ ...plain, key: 'ArrowDown' }, 3)).toBe('suggestion-next')
+    expect(search.paletteKey({ ...plain, key: 'ArrowUp' }, 3)).toBe('suggestion-prev')
+    expect(search.paletteKey({ ...plain, key: 'Enter' }, 3)).toBe('suggestion-accept')
+    expect(search.paletteKey({ ...plain, key: 'Tab' }, 3)).toBe('suggestion-accept')
+  })
+  it('keeps the previous result navigation without suggestions', () => {
+    expect(search.paletteKey({ ...plain, key: 'ArrowDown' }, 0)).toBe('result-next')
+    expect(search.paletteKey({ ...plain, key: 'ArrowUp' }, 0)).toBe('result-prev')
+    expect(search.paletteKey({ ...plain, key: 'Enter' }, 0)).toBe('result-open')
+    expect(search.paletteKey({ ...plain, key: 'Tab' }, 0)).toBeNull()
+  })
+  it('ignores modified Tab and unrelated keys', () => {
+    expect(search.paletteKey({ ...plain, key: 'Tab', shiftKey: true }, 3)).toBeNull()
+    expect(search.paletteKey({ ...plain, key: 'a' }, 3)).toBeNull()
+  })
+})
