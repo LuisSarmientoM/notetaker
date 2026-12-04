@@ -1,7 +1,7 @@
-use crate::index::{Index, NoteSummary, SearchHit, TagCount};
+use crate::index::{Index, NoteSummary, SearchHit, TagCount, TaskHit};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
-use crate::{config, meta, template};
+use crate::{config, meta, tasks, template};
 use chrono::Local;
 use serde::Serialize;
 use notify::RecommendedWatcher;
@@ -182,6 +182,24 @@ pub(crate) fn rename_note(state: State<'_, Backend>, old: String, new: String) -
         let title = active.vault.relocate(&old, moving.then_some(folder), title).map_err(message)?;
         active.index.sync_with_vault(&active.vault).map_err(message)?;
         Ok(title)
+    })
+}
+
+/// Tasks matching `query` (see `Index::tasks`).
+#[tauri::command]
+pub(crate) fn list_tasks(state: State<'_, Backend>, query: String) -> Result<Vec<TaskHit>, String> {
+    state.with_vault(|active| active.index.tasks(&query).map_err(message))
+}
+
+/// Checks or unchecks file line `line` if it still reads `text`; otherwise fails
+/// with "la nota cambió" without writing.
+#[tauri::command]
+pub(crate) fn set_task(state: State<'_, Backend>, title: String, line: usize, text: String, done: bool) -> Result<(), String> {
+    state.with_vault(|active| {
+        let file = tasks::set_task(&active.vault, &title, line, Some(&text), done, APP).map_err(message)?;
+        active.index.reindex_file(&active.vault, &file).map_err(message)?;
+        active.writes.record(&file);
+        Ok(())
     })
 }
 

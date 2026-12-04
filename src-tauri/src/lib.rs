@@ -5,6 +5,7 @@ pub mod daily;
 pub mod index;
 pub mod meta;
 pub mod parser;
+pub mod tasks;
 pub mod template;
 pub mod vault;
 pub mod watcher;
@@ -37,6 +38,8 @@ pub fn run() {
             commands::save_note,
             commands::create_note,
             commands::list_templates,
+            commands::list_tasks,
+            commands::set_task,
             commands::open_daily,
             commands::save_attachment,
             commands::rename_note,

@@ -37,7 +37,7 @@ pub fn extract_tags(markdown: &str) -> Vec<String> {
     tags
 }
 
-fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+pub(crate) fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
     let indented = line.trim_start_matches(' ');
     if line.len() - indented.len() > 3 {
         return None;

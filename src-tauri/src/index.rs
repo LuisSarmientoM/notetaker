@@ -1,4 +1,4 @@
-use crate::{meta, parser, template, vault};
+use crate::{meta, parser, tasks, template, vault};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -13,9 +13,9 @@ use vault::{Fingerprint, NoteFile, Vault, title_key};
 const NOT_TEMPLATE: &str = "notes.folder_key != 'plantillas' AND instr(notes.folder_key, 'plantillas/') != 1";
 
 // 5: notes in Plantillas/ are stored without tags or full-text rows.
-const SCHEMA_VERSION: i64 = 5;
+// 6: tasks table. `open_checked` writes this version after creating SCHEMA.
+const SCHEMA_VERSION: i64 = 6;
 const SCHEMA: &str = "
-PRAGMA user_version = 4;
 CREATE TABLE notes (
   id     INTEGER PRIMARY KEY,
   title  TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -37,6 +37,14 @@ CREATE TABLE links (
   PRIMARY KEY (source_id, target_title)
 );
 CREATE INDEX links_target ON links(target_title);
+CREATE TABLE tasks (
+  note_id   INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+  line      INTEGER NOT NULL,
+  body_line INTEGER NOT NULL,
+  done      INTEGER NOT NULL,
+  text      TEXT NOT NULL,
+  PRIMARY KEY (note_id, line)
+);
 CREATE VIRTUAL TABLE notes_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2');
 ";
 
@@ -106,6 +114,17 @@ pub struct SearchHit {
     pub snippet: String,
 }
 
+/// A task line with its note; `line` is the file line, `body_line` the editor line.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct TaskHit {
+    pub title: String,
+    pub folder: String,
+    pub line: usize,
+    pub body_line: usize,
+    pub done: bool,
+    pub text: String,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct TagCount {
     pub tag: String,
@@ -158,6 +177,7 @@ impl Index {
         let schema_size: u64 = tx.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
         if schema_size == 0 {
             tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
             for file in vault.list()? {
                 Self::store(&tx, vault, &file)?;
             }
@@ -167,9 +187,9 @@ impl Index {
                 return Err(Error::InvalidIndex);
             }
             let required: u64 = tx.query_row(
-                "SELECT count(*) FROM sqlite_schema WHERE (type = 'table' AND name IN ('notes','tags','links','notes_fts')) OR (type = 'index' AND name = 'links_target')", [], |row| row.get(0),
+                "SELECT count(*) FROM sqlite_schema WHERE (type = 'table' AND name IN ('notes','tags','links','tasks','notes_fts')) OR (type = 'index' AND name = 'links_target')", [], |row| row.get(0),
             )?;
-            if required != 5 {
+            if required != 6 {
                 return Err(Error::InvalidIndex);
             }
             tx.execute("INSERT INTO notes_fts(notes_fts) VALUES ('integrity-check')", [])?;
@@ -214,6 +234,7 @@ impl Index {
         tx.execute("DELETE FROM tags WHERE note_id = ?", [id])?;
         tx.execute("DELETE FROM links WHERE source_id = ?", [id])?;
         tx.execute("DELETE FROM notes_fts WHERE rowid = ?", [id])?;
+        tx.execute("DELETE FROM tasks WHERE note_id = ?", [id])?;
         // Templates stay listed (and can link) but never show up in search or tags.
         let is_template = template::is_template_folder(&file.folder());
         for tag in parser::extract_tags(body).into_iter().filter(|_| !is_template) {
@@ -224,6 +245,12 @@ impl Index {
         }
         if !is_template {
             tx.execute("INSERT INTO notes_fts(rowid, title, body) VALUES (?1, ?2, ?3)", params![id, title, body])?;
+            for task in tasks::extract(&content) {
+                tx.execute(
+                    "INSERT INTO tasks(note_id, line, body_line, done, text) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![id, task.line as i64, task.body_line as i64, task.done, task.text],
+                )?;
+            }
         }
         Ok(())
     }
@@ -283,6 +310,76 @@ impl Index {
     /// case-insensitive prefixes of the tag, folder path, or source.
     /// Double quotes keep spaces in a value.
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>, Error> {
+        let Filters { words, mut conditions, mut values } = Filters::parse(query);
+        let words: Vec<_> = words.iter().map(|word| format!("\"{}\"*", word.replace('"', "\"\""))).collect();
+        let (select, order) = if words.is_empty() {
+            if conditions.is_empty() {
+                return Ok(Vec::new());
+            }
+            conditions.push(NOT_TEMPLATE);
+            ("SELECT notes.title, '' FROM notes", "notes.mtime DESC, notes.title COLLATE NOCASE")
+        } else {
+            conditions.push("notes_fts MATCH ?");
+            values.push(words.join(" "));
+            (
+                "SELECT notes.title, snippet(notes_fts, 1, '', '', '…', 16)
+                 FROM notes_fts JOIN notes ON notes.id = notes_fts.rowid",
+                "bm25(notes_fts), notes.title COLLATE NOCASE",
+            )
+        };
+        let sql = format!("{select} WHERE {} ORDER BY {order}", conditions.join(" AND "));
+        let mut stmt = self.conn.prepare(&sql)?;
+        Ok(stmt.query_map(rusqlite::params_from_iter(values), |row| Ok(SearchHit { title: row.get(0)?, snippet: row.get(1)? }))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Tasks grouped by note (title order, then line). Pending only unless the
+    /// query contains the word `hechas`. Accepts the same `t:`/`f:`/`s:`
+    /// filters as [`Index::search`]; other words must all appear in the task text.
+    pub fn tasks(&self, query: &str) -> Result<Vec<TaskHit>, Error> {
+        let Filters { words, mut conditions, values } = Filters::parse(query);
+        let (done_words, words): (Vec<_>, Vec<_>) = words.into_iter().partition(|word| word.to_lowercase() == "hechas");
+        if done_words.is_empty() {
+            conditions.push("tasks.done = 0");
+        }
+        let filter = if conditions.is_empty() { String::new() } else { format!("WHERE {}", conditions.join(" AND ")) };
+        let sql = format!(
+            "SELECT notes.title, notes.path, tasks.line, tasks.body_line, tasks.done, tasks.text
+             FROM tasks JOIN notes ON notes.id = tasks.note_id {filter}
+             ORDER BY notes.title COLLATE NOCASE, tasks.line",
+        );
+        let words: Vec<_> = words.iter().map(|word| word.to_lowercase()).collect();
+        let mut stmt = self.conn.prepare(&sql)?;
+        let hits = stmt.query_map(rusqlite::params_from_iter(values), |row| {
+            let path: String = row.get(1)?;
+            Ok(TaskHit {
+                title: row.get(0)?,
+                folder: path.rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default(),
+                line: row.get::<_, i64>(2)? as usize,
+                body_line: row.get::<_, i64>(3)? as usize,
+                done: row.get(4)?,
+                text: row.get(5)?,
+            })
+        })?.collect::<Result<Vec<_>, _>>()?;
+        Ok(hits.into_iter().filter(|hit| {
+            let text = hit.text.to_lowercase();
+            words.iter().all(|word| text.contains(word.as_str()))
+        }).collect())
+    }
+}
+
+/// A query split into free words and SQL filter conditions with their values.
+struct Filters {
+    words: Vec<String>,
+    conditions: Vec<&'static str>,
+    values: Vec<String>,
+}
+
+impl Filters {
+    /// Words and AND-combined filters: `t:`/`tag:` (or `#`), `f:`/`folder:`,
+    /// and `s:`/`source:`. Filter values are literal, case-insensitive
+    /// prefixes. Double quotes keep spaces in a value.
+    fn parse(query: &str) -> Self {
         let query = query.replace('\0', " ");
         let mut quoted = false;
         let tokens = query.split(|ch: char| {
@@ -323,7 +420,7 @@ impl Index {
                     ("instr(notes.source_key, ?) = 1", title_key(&value.replace('"', "")))
                 }
                 _ => {
-                    words.push(format!("\"{}\"*", token.replace('"', "\"\"")));
+                    words.push(token.to_owned());
                     continue;
                 }
             };
@@ -332,27 +429,11 @@ impl Index {
                 values.push(value);
             }
         }
-
-        let (select, order) = if words.is_empty() {
-            if conditions.is_empty() {
-                return Ok(Vec::new());
-            }
-            conditions.push(NOT_TEMPLATE);
-            ("SELECT notes.title, '' FROM notes", "notes.mtime DESC, notes.title COLLATE NOCASE")
-        } else {
-            conditions.push("notes_fts MATCH ?");
-            values.push(words.join(" "));
-            (
-                "SELECT notes.title, snippet(notes_fts, 1, '', '', '…', 16)
-                 FROM notes_fts JOIN notes ON notes.id = notes_fts.rowid",
-                "bm25(notes_fts), notes.title COLLATE NOCASE",
-            )
-        };
-        let sql = format!("{select} WHERE {} ORDER BY {order}", conditions.join(" AND "));
-        let mut stmt = self.conn.prepare(&sql)?;
-        Ok(stmt.query_map(rusqlite::params_from_iter(values), |row| Ok(SearchHit { title: row.get(0)?, snippet: row.get(1)? }))?
-            .collect::<Result<_, _>>()?)
+        Self { words, conditions, values }
     }
+}
+
+impl Index {
 
     pub fn list_notes(&self) -> Result<Vec<NoteSummary>, Error> {
         let mut stmt = self.conn.prepare("SELECT title, mtime, path, source FROM notes ORDER BY mtime DESC, title COLLATE NOCASE")?;

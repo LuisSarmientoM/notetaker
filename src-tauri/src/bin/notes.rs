@@ -5,7 +5,7 @@
 
 use chrono::Local;
 use clap::{Parser, Subcommand};
-use notetaker_lib::{config, daily::daily_location, index::Index, meta, template, vault};
+use notetaker_lib::{config, daily::daily_location, index::Index, meta, tasks, template, vault};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -54,6 +54,17 @@ enum Command {
     Backlinks { title: String },
     /// All tags with their count: one `<tag>\t<count>` line per tag
     Tags,
+    /// Tasks (`- [ ]` lines): one `<title>\t<line>\t[ ]\t<text>` line per task
+    ///
+    /// Pending tasks only unless the query has the word `hechas`. Accepts the
+    /// t:/f:/s: filters of `search`; other words must appear in the task text.
+    /// `<line>` is the file line as printed by `read`.
+    Tasks {
+        #[arg(default_value = "")]
+        query: String,
+    },
+    /// Mark the task on file line `<line>` of a note as done
+    Done { title: String, line: usize },
     /// Print today's daily-note title (`dd-mm-yyyy`); `daily append` writes to it
     Daily {
         #[command(subcommand)]
@@ -201,6 +212,20 @@ fn run(cli: Cli) -> Result<(), String> {
                 print(&format!("{source}\n"))?;
             }
             Ok(())
+        }
+        Command::Tasks { query } => {
+            let index = synced_index(&vault)?;
+            for task in index.tasks(&query).map_err(|e| e.to_string())? {
+                let mark = if task.done { "[x]" } else { "[ ]" };
+                let text = task.text.replace(['\n', '\r', '\t'], " ");
+                print(&format!("{}\t{}\t{mark}\t{text}\n", task.title, task.line))?;
+            }
+            Ok(())
+        }
+        Command::Done { title, line } => {
+            let file = tasks::set_task(&vault, &title, line, None, true, AGENT).map_err(|e| e.to_string())?;
+            reindex(&vault, &file.title);
+            print(&format!("done: {}:{line}\n", file.title))
         }
         Command::Daily { action: None } => {
             let (_, title) = daily_location(Local::now().date_naive());
