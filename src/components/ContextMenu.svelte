@@ -27,8 +27,9 @@
   })
 
   function close(restore = false) {
-    onClose()
+    // Closing clears the parent context that the focus callback reads.
     if (restore) restoreFocus()
+    onClose()
   }
 
   function activate(entry: NonNullable<MenuEntry>) {
