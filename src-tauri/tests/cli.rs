@@ -49,6 +49,14 @@ fn write(path: &Path, content: &str) {
     fs::write(path, content).unwrap();
 }
 
+/// Replaces RFC 3339 timestamps with `<ts>` so frontmatter can be compared exactly.
+fn normalized(path: &Path) -> String {
+    let stamp = regex::Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})").unwrap();
+    stamp.replace_all(&fs::read_to_string(path).unwrap(), "<ts>").into_owned()
+}
+
+const AGENT_NEW: &str = "---\nsource: agent\ncreated: <ts>\nupdated: <ts>\nupdated_by: agent\n---\n";
+
 // --- create -----------------------------------------------------------------
 
 #[test]
@@ -56,7 +64,7 @@ fn create_writes_stdin_and_reports() {
     let env = Env::new();
     env.cmd(&["create", "Ideas"]).write_stdin("hello #idea\n").assert()
         .code(0).stdout("created: Ideas\n").stderr("");
-    assert_eq!(fs::read_to_string(env.file("Ideas")).unwrap(), "hello #idea\n");
+    assert_eq!(normalized(&env.file("Ideas")), format!("{AGENT_NEW}hello #idea\n"));
 }
 
 #[test]
@@ -94,7 +102,9 @@ fn append_trims_trailing_newlines_and_joins_with_blank_line() {
     write(&env.file("Log"), "first\n\n\n");
     env.cmd(&["append", "log"]).write_stdin("second\n").assert()
         .code(0).stdout("appended: log\n").stderr("");
-    assert_eq!(fs::read_to_string(env.file("Log")).unwrap(), "first\n\nsecond\n");
+    // A note without frontmatter gets created (file birth time), updated and updated_by, never a source.
+    assert_eq!(normalized(&env.file("Log")),
+        "---\ncreated: <ts>\nupdated: <ts>\nupdated_by: agent\n---\nfirst\n\nsecond\n");
     assert_eq!(env.files(), ["Log.md"]);
 }
 
@@ -103,7 +113,18 @@ fn append_creates_missing_note() {
     let env = Env::new();
     env.cmd(&["append", "New"]).write_stdin("body").assert()
         .code(0).stdout("created: New\n").stderr("");
-    assert_eq!(fs::read_to_string(env.file("New")).unwrap(), "body");
+    assert_eq!(normalized(&env.file("New")), format!("{AGENT_NEW}body"));
+}
+
+#[test]
+fn append_to_an_app_note_records_the_agent_as_last_editor() {
+    let env = Env::new();
+    write(&env.file("Mine"), "---\nsource: app\ncreated: 2026-01-01T10:00:00-05:00\nupdated: 2026-01-01T10:00:00-05:00\nupdated_by: app\nkeep: me\n---\nhuman text\n");
+    env.cmd(&["append", "Mine"]).write_stdin("agent text\n").assert()
+        .code(0).stdout("appended: Mine\n").stderr("");
+    assert_eq!(normalized(&env.file("Mine")),
+        "---\nsource: app\ncreated: <ts>\nupdated: <ts>\nupdated_by: agent\nkeep: me\n---\nhuman text\n\nagent text\n");
+    assert!(fs::read_to_string(env.file("Mine")).unwrap().contains("created: 2026-01-01T10:00:00-05:00"));
 }
 
 #[test]

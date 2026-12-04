@@ -1,4 +1,4 @@
-use crate::{parser, vault};
+use crate::{meta, parser, vault};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 use vault::{Fingerprint, NoteFile, Vault, title_key};
 
 /// Bump when the schema changes: an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const SCHEMA: &str = "
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 CREATE TABLE notes (
   id     INTEGER PRIMARY KEY,
   title  TEXT NOT NULL UNIQUE COLLATE NOCASE,
   path   TEXT NOT NULL,
+  source TEXT,
   mtime  INTEGER NOT NULL,
   size   INTEGER NOT NULL
 );
@@ -87,6 +88,8 @@ pub struct NoteSummary {
     pub title: String,
     /// Vault-relative folder with `/` separators; empty for the root.
     pub folder: String,
+    /// Frontmatter `source` (`app`, `agent`), if any.
+    pub source: Option<String>,
     /// Unix epoch milliseconds for the UI. The index retains nanosecond precision.
     pub mtime: i64,
 }
@@ -184,22 +187,24 @@ impl Index {
     }
 
     fn store(tx: &Transaction<'_>, vault: &Vault, file: &NoteFile) -> Result<(), Error> {
-        let body = vault.read_file(file)?;
+        let content = vault.read_file(file)?;
+        let source = meta::read(&content).source;
+        let body = meta::split(&content).1;
         let title = &file.title;
         let Fingerprint { mtime, size } = file.fingerprint;
         let id: i64 = tx.query_row(
-            "INSERT INTO notes(title, path, mtime, size) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(title) DO UPDATE SET title = excluded.title, path = excluded.path, mtime = excluded.mtime, size = excluded.size
+            "INSERT INTO notes(title, path, source, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(title) DO UPDATE SET title = excluded.title, path = excluded.path, source = excluded.source, mtime = excluded.mtime, size = excluded.size
              RETURNING id",
-            params![title, file.rel_path(), mtime, size], |row| row.get(0),
+            params![title, file.rel_path(), source, mtime, size], |row| row.get(0),
         )?;
         tx.execute("DELETE FROM tags WHERE note_id = ?", [id])?;
         tx.execute("DELETE FROM links WHERE source_id = ?", [id])?;
         tx.execute("DELETE FROM notes_fts WHERE rowid = ?", [id])?;
-        for tag in parser::extract_tags(&body) {
+        for tag in parser::extract_tags(body) {
             tx.execute("INSERT INTO tags(note_id, tag) VALUES (?1, ?2)", params![id, title_key(&tag)])?;
         }
-        for target in parser::extract_links(&body) {
+        for target in parser::extract_links(body) {
             tx.execute("INSERT INTO links(source_id, target_title) VALUES (?1, ?2)", params![id, title_key(&target)])?;
         }
         tx.execute("INSERT INTO notes_fts(rowid, title, body) VALUES (?1, ?2, ?3)", params![id, title, body])?;
@@ -272,11 +277,11 @@ impl Index {
     }
 
     pub fn list_notes(&self) -> Result<Vec<NoteSummary>, Error> {
-        let mut stmt = self.conn.prepare("SELECT title, mtime, path FROM notes ORDER BY mtime DESC, title COLLATE NOCASE")?;
+        let mut stmt = self.conn.prepare("SELECT title, mtime, path, source FROM notes ORDER BY mtime DESC, title COLLATE NOCASE")?;
         Ok(stmt.query_map([], |row| {
             let path: String = row.get(2)?;
             let folder = path.rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default();
-            Ok(NoteSummary { title: row.get(0)?, folder, mtime: row.get::<_, i64>(1)?.div_euclid(1_000_000) })
+            Ok(NoteSummary { title: row.get(0)?, folder, source: row.get(3)?, mtime: row.get::<_, i64>(1)?.div_euclid(1_000_000) })
         })?
             .collect::<Result<_, _>>()?)
     }

@@ -1,8 +1,11 @@
 import { writable } from 'svelte/store'
-import type { NoteSummary, TagSummary } from './api'
+import type { NoteMeta, NoteSummary, TagSummary } from './api'
 
 export type ActiveNote = {
   title: string
+  folder: string
+  meta: NoteMeta
+  /** Editor body (frontmatter excluded). */
   content: string
   savedContent: string
 }

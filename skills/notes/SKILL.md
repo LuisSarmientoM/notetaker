@@ -24,7 +24,9 @@ The user's notes are Markdown files managed by the `notes` CLI. Use only this CL
   EOF
   ```
 
-- Titles cannot contain `/ \ : * ? " < > |`.
+- Titles cannot contain `/ \ : * ? " < > |` and are unique across the whole vault, whatever the folder.
+- Put a new note in a folder with `--folder "Proyectos/Atlas"` (created if missing). `notes move "<title>" "<folder>"` moves an existing note (`""` is the vault root); links keep working.
+- The CLI adds frontmatter on its own (`source: agent`, `created`, `updated`, `updated_by: agent`). Do not write those fields yourself.
 - Link related notes with `[[Title]]` and add tags inline as `#tag`.
 - Write concise Markdown: what happened, why it matters, and any command or path needed to reuse it.
 

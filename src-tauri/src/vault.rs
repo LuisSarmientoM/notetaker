@@ -224,6 +224,11 @@ impl Vault {
         Ok(fs::read_to_string(self.absolute(&file.path))?)
     }
 
+    /// The file's birth time, when the filesystem records one.
+    pub fn created_time(&self, file: &NoteFile) -> Option<std::time::SystemTime> {
+        fs::metadata(self.absolute(&file.path)).and_then(|metadata| metadata.created()).ok()
+    }
+
     pub fn read(&self, title: &str) -> Result<String, Error> {
         self.read_file(&self.resolve(title)?)
     }

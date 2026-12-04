@@ -1,7 +1,8 @@
 use crate::index::{Index, NoteSummary, SearchHit, TagCount};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
-use crate::config;
+use crate::{config, meta};
+use serde::Serialize;
 use notify::RecommendedWatcher;
 use notify_debouncer_mini::Debouncer;
 use std::path::Path;
@@ -82,15 +83,41 @@ pub(crate) fn list_notes(state: State<'_, Backend>) -> Result<Vec<NoteSummary>, 
     state.with_vault(|active| active.index.list_notes().map_err(message))
 }
 
-#[tauri::command]
-pub(crate) fn read_note(state: State<'_, Backend>, title: String) -> Result<String, String> {
-    state.with_vault(|active| active.vault.read(&title).map_err(message))
+/// Frontmatter `source` / `updated_by` for everything the app writes.
+const APP: &str = "app";
+
+/// A note as the editor sees it: the body without frontmatter, plus metadata.
+#[derive(Serialize)]
+pub(crate) struct NoteDoc {
+    title: String,
+    folder: String,
+    body: String,
+    meta: meta::Meta,
 }
 
 #[tauri::command]
-pub(crate) fn save_note(state: State<'_, Backend>, title: String, content: String) -> Result<(), String> {
+pub(crate) fn read_note(state: State<'_, Backend>, title: String) -> Result<NoteDoc, String> {
     state.with_vault(|active| {
-        let file = active.vault.write(&title, &content).map_err(message)?;
+        let file = active.vault.resolve(&title).map_err(message)?;
+        let content = active.vault.read(&file.title).map_err(message)?;
+        Ok(NoteDoc {
+            folder: file.folder(),
+            title: file.title,
+            body: meta::split(&content).1.to_owned(),
+            meta: meta::read(&content),
+        })
+    })
+}
+
+/// Saves the editor body, keeping the note's frontmatter and stamping the edit.
+#[tauri::command]
+pub(crate) fn save_note(state: State<'_, Backend>, title: String, body: String) -> Result<(), String> {
+    state.with_vault(|active| {
+        let existing = active.vault.resolve(&title).map_err(message)?;
+        let current = active.vault.read(&existing.title).map_err(message)?;
+        let birth = active.vault.created_time(&existing).map(meta::format_time);
+        let content = meta::stamp_edit(&meta::replace_body(&current, &body), APP, &meta::now(), birth.as_deref());
+        let file = active.vault.write(&existing.title, &content).map_err(message)?;
         active.index.reindex_file(&active.vault, &file).map_err(message)?;
         active.writes.record(&file);
         Ok(())
@@ -102,7 +129,7 @@ pub(crate) fn save_note(state: State<'_, Backend>, title: String, content: Strin
 pub(crate) fn create_note(state: State<'_, Backend>, location: String) -> Result<String, String> {
     state.with_vault(|active| {
         let (folder, title) = vault::split_location(&location);
-        let file = active.vault.create_in(folder, title, "").map_err(message)?;
+        let file = active.vault.create_in(folder, title, &meta::stamp_new("", APP, &meta::now())).map_err(message)?;
         active.index.reindex_file(&active.vault, &file).map_err(message)?;
         Ok(file.title)
     })

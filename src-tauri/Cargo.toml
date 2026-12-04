@@ -34,6 +34,7 @@ notify-debouncer-mini = "0.7"
 dirs = "6"
 regex = "1"
 clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [dev-dependencies]
 tempfile = "3"

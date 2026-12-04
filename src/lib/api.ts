@@ -1,7 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
-export type NoteSummary = { title: string; folder: string; mtime: number }
+export type NoteSummary = { title: string; folder: string; source: string | null; mtime: number }
+export type NoteMeta = { source: string | null; created: string | null; updated: string | null; updated_by: string | null }
+/** A note as the editor sees it: body without frontmatter, plus metadata. */
+export type NoteDoc = { title: string; folder: string; body: string; meta: NoteMeta }
 export type SearchResult = { title: string; snippet: string }
 export type TagSummary = { tag: string; count: number }
 export type VaultChange = { changed: string[]; removed: string[] }
@@ -10,8 +13,9 @@ export const api = {
   getVault: () => invoke<string | null>('get_vault'),
   setVault: (path: string) => invoke<void>('set_vault', { path }),
   listNotes: () => invoke<NoteSummary[]>('list_notes'),
-  readNote: (title: string) => invoke<string>('read_note', { title }),
-  saveNote: (title: string, content: string) => invoke<void>('save_note', { title, content }),
+  readNote: (title: string) => invoke<NoteDoc>('read_note', { title }),
+  /** Saves the body; the backend keeps the frontmatter and stamps the edit. */
+  saveNote: (title: string, body: string) => invoke<void>('save_note', { title, body }),
   /** `location` is a title or `folder/Title`; resolves to the created title. */
   createNote: (location: string) => invoke<string>('create_note', { location }),
   /** `newLocation` is a title or `folder/Title`; resolves to the resulting title. */

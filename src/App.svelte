@@ -7,7 +7,7 @@
   import Preview from './components/Preview.svelte'
   import Backlinks from './components/Backlinks.svelte'
   import { api } from './lib/api'
-  import type { SearchResult } from './lib/api'
+  import type { NoteDoc, SearchResult } from './lib/api'
   import { activeNote, notes, tags, titleKey } from './lib/stores'
 
   let vault = $state<string | null>(null)
@@ -182,10 +182,10 @@
     await saveLatest()
   }
 
-  function setActive(title: string, content: string) {
+  function setActive(doc: NoteDoc) {
     references = []
-    draftTitle = title
-    activeNote.set({ title, content, savedContent: content })
+    draftTitle = doc.title
+    activeNote.set({ title: doc.title, folder: doc.folder, meta: doc.meta, content: doc.body, savedContent: doc.body })
   }
 
   function selectNote(title: string, createMissing = false) {
@@ -198,11 +198,11 @@
         const existing = list.find((note) => titleKey(note.title) === titleKey(title))
         if (existing) title = existing.title
         else {
-          await api.createNote(title)
+          title = await api.createNote(title)
           refresh()
         }
       }
-      setActive(title, await api.readNote(title))
+      setActive(await api.readNote(title))
       creating = false
     })
   }
@@ -220,9 +220,9 @@
     const title = newTitle
     void runAction(async () => {
       await flushSave()
-      await api.createNote(title)
+      const created = await api.createNote(title)
       refresh()
-      setActive(title, await api.readNote(title))
+      setActive(await api.readNote(created))
       creating = false
       preview = false
     })
@@ -235,12 +235,10 @@
     if (!old || title === old) return
     void runAction(async () => {
       await flushSave()
-      await api.renameNote(old, title)
+      const renamed = await api.renameNote(old, title)
       refresh()
       // The backend may have rewritten references in the renamed note itself.
-      const note = get(activeNote)
-      if (note) setActive(title, note.savedContent)
-      setActive(title, await api.readNote(title))
+      setActive(await api.readNote(renamed))
     })
   }
 
@@ -265,9 +263,9 @@
     const stillCurrent = () => !destroyed && !busy && request === reloadId
       && version === editVersion && get(activeNote) === note && !pendingSave
     try {
-      const content = await api.readNote(note.title)
-      if (stillCurrent() && content !== note.content) {
-        activeNote.set({ ...note, content, savedContent: content })
+      const doc = await api.readNote(note.title)
+      if (stillCurrent() && (doc.body !== note.content || doc.meta.updated !== note.meta.updated)) {
+        activeNote.set({ ...note, folder: doc.folder, meta: doc.meta, content: doc.body, savedContent: doc.body })
       }
     } catch (problem) {
       if (!stillCurrent()) return

@@ -4,7 +4,7 @@
 //! (title validation + atomic write) and then reindexes that note.
 
 use clap::{Parser, Subcommand};
-use notetaker_lib::{config, index::Index, vault};
+use notetaker_lib::{config, index::Index, meta, vault};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -47,6 +47,9 @@ enum Command {
     /// All tags with their count: one `<tag>\t<count>` line per tag
     Tags,
 }
+
+/// Frontmatter `source` / `updated_by` for everything this CLI writes.
+const AGENT: &str = "agent";
 
 const NO_VAULT: &str =
     "no vault configured (use --vault, NOTES_VAULT or choose a folder in the app)";
@@ -97,7 +100,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Create { title, folder } => {
             vault::validate_title(&title).map_err(|e| e.to_string())?;
             vault::validate_folder(&folder).map_err(|e| e.to_string())?;
-            let content = read_stdin()?;
+            let content = meta::stamp_new(&read_stdin()?, AGENT, &meta::now());
             let file = vault.create_in(&folder, &title, &content).map_err(|e| e.to_string())?;
             reindex(&vault, &file.title);
             print(&format!("created: {}\n", location(&file.folder(), title.trim())))
@@ -109,11 +112,15 @@ fn run(cli: Cli) -> Result<(), String> {
             let (file, verb) = match vault.resolve(&title) {
                 Ok(existing) => {
                     let current = vault.read(&existing.title).map_err(|e| e.to_string())?;
-                    let joined = format!("{}\n\n{addition}", current.trim_end_matches(['\n', '\r']));
-                    (vault.write(&existing.title, &joined).map_err(|e| e.to_string())?, "appended")
+                    let body = meta::split(&current).1;
+                    let joined = format!("{}\n\n{addition}", body.trim_end_matches(['\n', '\r']));
+                    let birth = vault.created_time(&existing).map(meta::format_time);
+                    let stamped = meta::stamp_edit(&meta::replace_body(&current, &joined), AGENT, &meta::now(), birth.as_deref());
+                    (vault.write(&existing.title, &stamped).map_err(|e| e.to_string())?, "appended")
                 }
                 Err(vault::Error::NotFound(_)) => {
-                    (vault.create_in(&folder, &title, &addition).map_err(|e| e.to_string())?, "created")
+                    let content = meta::stamp_new(&addition, AGENT, &meta::now());
+                    (vault.create_in(&folder, &title, &content).map_err(|e| e.to_string())?, "created")
                 }
                 Err(err) => return Err(err.to_string()),
             };

@@ -15,8 +15,8 @@ Design decisions confirmed by the user are in L2.
 
 ## Tasks
 
-- [ ] T1 — S6 — inline — backend: recursive vault (folders, hidden dirs skipped), unique titles vault-wide, create in folder, move, index `path`/`folder`, recursive watcher, CLI `--folder`
-- [ ] T2 — S5 — inline — backend: frontmatter parse/merge; app create/save and CLI create/append write `source`, `created`, `updated`, `updated_by`; index `source`; read API returns body + meta
+- [x] T1 — S6 — inline — backend: recursive vault (folders, hidden dirs skipped), unique titles vault-wide, create in folder, move, index `path`/`folder`, recursive watcher, CLI `--folder` and `move` — commit ab623cd
+- [x] T2 — S5 — inline — backend: frontmatter parse/merge; app create/save and CLI create/append write `source`, `created`, `updated`, `updated_by`; index `source`; read API returns body + meta
 - [ ] T3 — S4 — inline — backend: search filters `tag:`, `folder:`, `source:` (app and CLI)
 - [ ] T4 — S2, S3 — inline — backend: daily note command, attachment save command, asset protocol scoped to the vault
 - [ ] T5 — S6, S7, S5 — inline — UI: folder tree, collapsible sidebar (Cmd+B), meta line and agent badge, create/move with `carpeta/Título`

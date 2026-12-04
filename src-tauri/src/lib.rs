@@ -2,6 +2,7 @@ mod atomic;
 mod commands;
 pub mod config;
 pub mod index;
+pub mod meta;
 pub mod parser;
 pub mod vault;
 pub mod watcher;
