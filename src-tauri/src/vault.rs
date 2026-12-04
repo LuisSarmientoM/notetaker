@@ -1,4 +1,5 @@
-use crate::{atomic, parser};
+use crate::{atomic, daily::daily_location, parser};
+use chrono::{NaiveDate, NaiveDateTime};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -12,6 +13,10 @@ pub enum Error {
     InvalidFolder { folder: String, reason: String },
     AlreadyExists(String),
     NotFound(String),
+    InvalidAttachmentExtension(String),
+    EmptyAttachment,
+    AttachmentTooLarge,
+    InvalidAttachmentDirectory,
     Io(io::Error),
 }
 
@@ -23,6 +28,10 @@ impl fmt::Display for Error {
             Self::InvalidFolder { folder, reason } => write!(f, "invalid folder {folder:?}: {reason}"),
             Self::AlreadyExists(title) => write!(f, "a note titled {title:?} already exists"),
             Self::NotFound(title) => write!(f, "note {title:?} not found"),
+            Self::InvalidAttachmentExtension(extension) => write!(f, "unsupported attachment extension {extension:?}; expected png, jpg, jpeg, gif, or webp"),
+            Self::EmptyAttachment => f.write_str("attachment cannot be empty"),
+            Self::AttachmentTooLarge => f.write_str("attachment exceeds 25 MiB"),
+            Self::InvalidAttachmentDirectory => f.write_str("attachments must be a directory, not a symlink or other file"),
             Self::Io(err) => err.fmt(f),
         }
     }
@@ -258,6 +267,56 @@ impl Vault {
                 }
             })?;
         Ok(NoteFile::from_metadata(title.to_owned(), rel, metadata)?)
+    }
+
+    /// Opens the day's note by title anywhere in the vault, or creates it in Diario.
+    pub fn open_or_create_daily(&self, date: NaiveDate, content_if_new: &str) -> Result<(NoteFile, bool), Error> {
+        let (folder, title) = daily_location(date);
+        match self.create_in(&folder, &title, content_if_new) {
+            Ok(note) => Ok((note, true)),
+            Err(err @ Error::AlreadyExists(_)) => self.lookup(&title)?.map(|note| (note, false)).ok_or(err),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Saves a pasted image and returns its vault-relative path with `/` separators.
+    pub fn save_attachment(&self, bytes: &[u8], extension: &str, now: NaiveDateTime) -> Result<String, Error> {
+        const MAX_BYTES: usize = 25 * 1024 * 1024;
+        const FOLDER: &str = "attachments";
+
+        let normalized = extension.to_ascii_lowercase();
+        if !matches!(normalized.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
+            return Err(Error::InvalidAttachmentExtension(extension.to_owned()));
+        }
+        if bytes.is_empty() {
+            return Err(Error::EmptyAttachment);
+        }
+        if bytes.len() > MAX_BYTES {
+            return Err(Error::AttachmentTooLarge);
+        }
+
+        let dir = self.path.join(FOLDER);
+        match fs::create_dir(&dir) {
+            Ok(()) => (),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                if !fs::symlink_metadata(&dir)?.is_dir() {
+                    return Err(Error::InvalidAttachmentDirectory);
+                }
+            }
+            Err(err) => return Err(err.into()),
+        }
+
+        let stem = format!("pasted-{}", now.format("%Y%m%d-%H%M%S"));
+        let mut attempt = 1;
+        loop {
+            let suffix = if attempt == 1 { String::new() } else { format!("-{attempt}") };
+            let rel = format!("{FOLDER}/{stem}{suffix}.{normalized}");
+            match atomic::write(&self.absolute(Path::new(&rel)), bytes, false) {
+                Ok(_) => return Ok(rel),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => attempt += 1,
+                Err(err) => return Err(err.into()),
+            }
+        }
     }
 
     pub fn write(&self, title: &str, content: &str) -> Result<NoteFile, Error> {

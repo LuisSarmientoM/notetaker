@@ -1,6 +1,7 @@
 mod atomic;
 mod commands;
 pub mod config;
+pub mod daily;
 pub mod index;
 pub mod meta;
 pub mod parser;
@@ -34,6 +35,8 @@ pub fn run() {
             commands::read_note,
             commands::save_note,
             commands::create_note,
+            commands::open_daily,
+            commands::save_attachment,
             commands::rename_note,
             commands::delete_note,
             commands::search,

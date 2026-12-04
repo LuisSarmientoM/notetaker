@@ -2,11 +2,13 @@ use crate::index::{Index, NoteSummary, SearchHit, TagCount};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
 use crate::{config, meta};
+use chrono::Local;
 use serde::Serialize;
 use notify::RecommendedWatcher;
 use notify_debouncer_mini::Debouncer;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
@@ -26,7 +28,7 @@ impl Backend {
     pub(crate) fn activate(&self, app: &AppHandle, path: &Path, persist: bool) -> Result<(), String> {
         let mut active = self.0.lock().map_err(message)?;
         let root = path.canonicalize().map_err(message)?;
-        let vault = Vault::new(root);
+        let vault = Vault::new(&root);
         let mut index = Index::open(&config::index_dir(None).map_err(message)?, vault.path()).map_err(message)?;
         let generation = Arc::new(());
         let current_generation = generation.clone();
@@ -52,9 +54,12 @@ impl Backend {
         // Register the watcher before scanning, so writes during startup are not lost.
         if persist {
             index.rebuild(&vault).map_err(message)?;
-            config::save_vault(None, vault.path()).map_err(message)?;
         } else {
             index.sync_with_vault(&vault).map_err(message)?;
+        }
+        app.asset_protocol_scope().allow_directory(&root, true).map_err(message)?;
+        if persist {
+            config::save_vault(None, vault.path()).map_err(message)?;
         }
         let old = active.replace(ActiveVault { vault, index, writes: SelfWrites::default(), generation, _watcher: watcher });
         drop(active);
@@ -132,6 +137,33 @@ pub(crate) fn create_note(state: State<'_, Backend>, location: String) -> Result
         let file = active.vault.create_in(folder, title, &meta::stamp_new("", APP, &meta::now())).map_err(message)?;
         active.index.reindex_file(&active.vault, &file).map_err(message)?;
         Ok(file.title)
+    })
+}
+
+/// Opens today's local daily note and returns its title.
+#[tauri::command]
+pub(crate) fn open_daily(state: State<'_, Backend>) -> Result<String, String> {
+    state.with_vault(|active| {
+        let date = Local::now().date_naive();
+        let content = meta::stamp_new("", APP, &meta::now());
+        let (file, created) = active.vault.open_or_create_daily(date, &content).map_err(message)?;
+        if created {
+            active.index.reindex_file(&active.vault, &file).map_err(message)?;
+        }
+        Ok(file.title)
+    })
+}
+
+/// Accepts an image as a raw IPC body with its extension in `x-ext`.
+#[tauri::command]
+pub(crate) fn save_attachment(state: State<'_, Backend>, request: Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("attachment requires a raw byte body".into());
+    };
+    let extension = request.headers().get("x-ext").ok_or("missing x-ext attachment header")?
+        .to_str().map_err(message)?;
+    state.with_vault(|active| {
+        active.vault.save_attachment(bytes, extension, Local::now().naive_local()).map_err(message)
     })
 }
 
