@@ -1,3 +1,30 @@
 :root {
+  --bg: #08161c;
+  --bg-sidebar: #0e1f26;
+  --bg-input: #12262e;
+  --border: #1c3640;
+  --text: #e8f1f2;
+  --text-muted: #8fa5aa;
+  --bg-active: #163a31;
+  --accent: #35c98b;
+  --link: #4b9cf5;
+  --link-broken: #e6ae55;
+  --error: #f0706a;
+
   color-scheme: dark;
+  font-family: system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
 }
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+:where(button, input, a, summary):focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+a { color: var(--link); }
+::selection { background: var(--bg-active); color: var(--text); }
