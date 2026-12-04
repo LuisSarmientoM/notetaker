@@ -48,4 +48,8 @@
   .preview :global(blockquote) { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 2px solid var(--border); }
   .preview :global(hr) { border: 0; border-block-start: 1px solid var(--border); }
   .preview :global(img) { max-width: 100%; }
+  .preview :global(table) { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin-block: 0.8rem; }
+  .preview :global(th),
+  .preview :global(td) { padding: 0.35rem 0.7rem; border: 1px solid var(--border); text-align: start; vertical-align: top; }
+  .preview :global(th) { background: var(--bg-input); font-weight: 600; }
 </style>
