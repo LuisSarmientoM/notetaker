@@ -20,7 +20,7 @@ Implements `PLAN.md` (Tauri 2 + Svelte 5 notes app with a Markdown vault, SQLite
 - [x] T1 — S1 — inline — scaffold Vite + Svelte 5 + Tauri 2, deps, two bins — commit: scaffold
 - [ ] T2 — S2, S3, S4, S7 (rename test) — writer (backend) — `config.rs`, `vault.rs`, `parser.rs`, `index.rs` with tests
 - [ ] T3 — S5, S2 (commands) — writer (backend, same worker as T2) — `watcher.rs`, startup scan, `commands.rs`, `lib.rs` wiring and §5 commands
-- [ ] T4 — S6, S7 (UI) — writer (frontend) — Svelte UI per PLAN §7
+- [x] T4 — S6, S7 (UI) — writer (frontend) — Svelte UI per PLAN §7 (done; build+check green; runtime pending T6)
 - [ ] T5 — S8, S9 — inline/writer after T2 — `bin/notes.rs`, integration tests, skill, install
 - [ ] T6 — S1, S5, S8 — inline — end-to-end checks (`tauri dev` launch, CLI-to-app sync)
 
@@ -28,3 +28,4 @@ Implements `PLAN.md` (Tauri 2 + Svelte 5 notes app with a Markdown vault, SQLite
 
 - L1 (user, 2026-12-03): "implementa esto" (referring to `PLAN.md`).
 - L2: Toolchain: Rust 1.100.1 via Homebrew rustup (`/opt/homebrew/opt/rustup/bin` must be on PATH), Node 26, npm 11. Frontend is plain Vite + Svelte 5 (not SvelteKit) to match PLAN §3.
+- L3: T4 committed as 8881926 (frontend + skill, ~890 lines, one behavior unit). Slice boundary: e392605 (scaffold) | 8881926 (UI). Backend T2/T3 will be its own slice. `npm run build` passes with a >500 kB chunk warning (acceptable for a local desktop bundle). UI runtime behavior is unverified until T6.
