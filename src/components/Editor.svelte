@@ -1,13 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { get } from 'svelte/store'
   import { minimalSetup } from 'codemirror'
+  import { acceptCompletion, autocompletion, completionKeymap, insertCompletionText, pickedCompletion } from '@codemirror/autocomplete'
+  import type { Completion, CompletionSource } from '@codemirror/autocomplete'
   import { markdown } from '@codemirror/lang-markdown'
   import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
-  import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/state'
-  import { Decoration, EditorView, MatchDecorator, ViewPlugin } from '@codemirror/view'
+  import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemirror/state'
+  import { Decoration, EditorView, keymap, MatchDecorator, ViewPlugin } from '@codemirror/view'
   import type { ViewUpdate } from '@codemirror/view'
+  import { completionTrigger, linkApply, rankCompletions } from '../lib/completion'
   import { inlineMarks, startsTag } from '../lib/markdown'
-  import { titleKey } from '../lib/stores'
+  import { notes, tags, titleKey } from '../lib/stores'
 
   let { content, titles, locked, onEdit }: {
     content: string
@@ -26,15 +30,48 @@
   const broken = Decoration.mark({ class: 'cm-note-link-broken' })
   const tag = Decoration.mark({ class: 'cm-note-tag' })
 
+  function inCode(state: EditorState, pos: number, side: 0 | 1 = 1) {
+    for (let node = syntaxTree(state).resolveInner(pos, side); node; ) {
+      if (codeNodes.has(node.name)) return true
+      if (!node.parent) break
+      node = node.parent
+    }
+    return false
+  }
+
+  const source: CompletionSource = ({ state, pos }) => {
+    if (state.readOnly || inCode(state, pos, 0)) return null
+    const line = state.doc.lineAt(pos)
+    const trigger = completionTrigger(line.text, pos - line.from)
+    if (!trigger) return null
+
+    const from = line.from + trigger.from
+    if (inCode(state, from - (trigger.kind === 'link' ? 2 : 1))) return null
+
+    const options = trigger.kind === 'link'
+      ? rankCompletions(get(notes), trigger.query, ({ title }) => title).map(({ title, folder }) => ({
+          label: title,
+          detail: folder,
+          apply(editor: EditorView, completion: Completion, from: number, to: number) {
+            const insert = linkApply(title, editor.state.sliceDoc(to, to + 2))
+            editor.dispatch({
+              ...insertCompletionText(editor.state, insert, from, to),
+              annotations: pickedCompletion.of(completion),
+            })
+          },
+        }))
+      : rankCompletions(get(tags), trigger.query, ({ tag }) => tag, ({ count }) => count).map(({ tag, count }) => ({
+          label: tag,
+          detail: String(count),
+        }))
+    return options.length ? { from, options, filter: false } : null
+  }
+
   function noteMarks(knownTitles: ReadonlySet<string>) {
     const matcher = new MatchDecorator({
       regexp: inlineMarks(),
       decorate(add, from, to, match, editor) {
-        for (let node = syntaxTree(editor.state).resolveInner(from, 1); node; ) {
-          if (codeNodes.has(node.name)) return
-          if (!node.parent) break
-          node = node.parent
-        }
+        if (inCode(editor.state, from)) return
         if (match[1] !== undefined) {
           const title = match[1].trim()
           if (title) add(from, to, knownTitles.has(titleKey(title)) ? wiki : broken)
@@ -67,6 +104,11 @@
     '.cm-note-link': { color: 'var(--link)' },
     '.cm-note-link-broken': { color: 'var(--link-broken)' },
     '.cm-note-tag': { color: 'var(--text-muted)' },
+    '& .cm-tooltip.cm-tooltip-autocomplete': {
+      color: 'var(--text)', backgroundColor: 'var(--bg-sidebar)', border: '1px solid var(--border)',
+    },
+    '& .cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--bg-active)', color: 'var(--text)' },
+    '.cm-completionDetail': { color: 'var(--text-muted)' },
   }, { dark: true })
 
   onMount(() => {
@@ -76,6 +118,8 @@
       extensions: [
         minimalSetup,
         markdown(),
+        autocompletion({ override: [source], activateOnTyping: true, defaultKeymap: false }),
+        Prec.highest(keymap.of([...completionKeymap, { key: 'Tab', run: acceptCompletion }])),
         syntaxHighlighting(HighlightStyle.define([])),
         theme,
         EditorView.lineWrapping,
