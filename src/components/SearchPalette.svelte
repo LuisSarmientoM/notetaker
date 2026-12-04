@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { api, type SearchResult } from '../lib/api'
-  import { recentNotes, wrapSelection } from '../lib/search'
-  import { notes, titleKey } from '../lib/stores'
+  import { applyFilterSuggestion, filterAtCursor, filterSuggestions, recentNotes, wrapSelection } from '../lib/search'
+  import { notes, tags, titleKey } from '../lib/stores'
 
   let { initialQuery, refreshVersion, onSelect, onClose }: {
     initialQuery: string
@@ -12,6 +12,9 @@
   } = $props()
 
   let query = $state(untrack(() => initialQuery))
+  let cursor = $state<number | null>(untrack(() => initialQuery.length))
+  let suggestionsDismissed = $state(false)
+  let suggestionSelection = $state(0)
   let selection = $state(0)
   let response = $state<
     { text: string; version: number; matches: SearchResult[] | null } | undefined
@@ -20,6 +23,10 @@
   let input: HTMLInputElement
 
   const listId = 'search-results'
+  const suggestionListId = 'search-suggestions'
+  const token = $derived(cursor === null || suggestionsDismissed ? null : filterAtCursor(query, cursor))
+  const suggestions = $derived(token ? filterSuggestions(token, $tags, $notes) : [])
+  const activeSuggestion = $derived(Math.min(suggestionSelection, suggestions.length - 1))
   const text = $derived(query.trim())
   const settled = $derived(response?.text === text && response.version === refreshVersion ? response : undefined)
   const notesByTitle = $derived(new Map($notes.map((note) => [titleKey(note.title), note])))
@@ -60,9 +67,34 @@
     return `${listId}-${index}`
   }
 
-  function navigate(event: KeyboardEvent) {
+  function syncCursor() {
+    const next = input.selectionStart === input.selectionEnd ? input.selectionStart : null
+    if (next === cursor) return
+    cursor = next
+    suggestionsDismissed = false
+    suggestionSelection = 0
+  }
+
+  function updateQuery() {
+    query = input.value
+    selection = 0
+    suggestionsDismissed = false
+    suggestionSelection = 0
+    syncCursor()
+  }
+
+  async function navigate(event: KeyboardEvent) {
     if (event.isComposing) return
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && token && activeSuggestion >= 0) {
+      event.preventDefault()
+      const completed = applyFilterSuggestion(query, token, suggestions[activeSuggestion])
+      query = completed.query
+      cursor = completed.cursor
+      selection = 0
+      suggestionSelection = 0
+      await tick()
+      input.setSelectionRange(completed.cursor, completed.cursor)
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       if (activeIndex < 0) return
       selection = wrapSelection(activeIndex, event.key === 'ArrowDown' ? 1 : -1, results.length)
@@ -76,15 +108,27 @@
 </script>
 
 <dialog bind:this={dialog} aria-modal="true" aria-label="Buscar notas"
-  oncancel={(event) => { event.preventDefault(); onClose() }}
+  oncancel={(event) => {
+    event.preventDefault()
+    if (suggestions.length) suggestionsDismissed = true
+    else onClose()
+  }}
   onclick={(event) => { if (event.target === dialog) onClose() }}>
   <div class="palette">
     <input bind:this={input} value={query}
-      oninput={(event) => { query = event.currentTarget.value; selection = 0 }}
+      oninput={updateQuery} onselect={syncCursor} onclick={syncCursor} onkeyup={syncCursor}
       onkeydown={navigate} placeholder="Buscar notas…" aria-label="Buscar notas"
-      role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
+      role="combobox" aria-expanded="true" aria-controls={suggestions.length ? `${listId} ${suggestionListId}` : listId} aria-autocomplete="list"
       aria-describedby="search-help" aria-activedescendant={activeIndex < 0 ? undefined : optionId(activeIndex)} />
-    <p class="help" id="search-help">tag:proyecto · folder:Diario · source:agent</p>
+    {#if suggestions.length}
+      <ul class="suggestions" id={suggestionListId} role="listbox" aria-label="Sugerencias de filtros">
+        {#each suggestions as value, index (value)}
+          <li role="option" aria-selected={activeSuggestion === index}
+            onmouseenter={() => { suggestionSelection = index }}>{value}</li>
+        {/each}
+      </ul>
+    {/if}
+    <p class="help" id="search-help">t:proyecto · f:Diario · s:agent · Tab completa</p>
     <ul id={listId} role="listbox" aria-label="Resultados" aria-busy={Boolean(text && !settled)}>
       {#each results as { title, folder, source, snippet }, index (title)}
         <!-- svelte-ignore a11y_click_events_have_key_events (Keyboard selection stays on the combobox via aria-activedescendant.) -->
@@ -138,6 +182,8 @@
   ul { min-height: 0; margin: 0; padding: 0; list-style: none; overflow: auto; }
   li { padding: 0.55rem 0.65rem; border-radius: 0.4rem; cursor: pointer; overflow-wrap: anywhere; }
   li[aria-selected="true"] { background: var(--bg-active); }
+  .suggestions { flex: 0 0 auto; max-height: min(12rem, 33dvh); margin-top: 0.3rem; }
+  .suggestions li { padding: 0.25rem 0.65rem; cursor: default; font-size: 0.83rem; }
   .result-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
   .agent { padding: 0.1rem 0.4rem; border-radius: 0.35rem; background: var(--bg-input); color: var(--accent); font-size: 0.75rem; }
   .detail { margin-top: 0.2rem; }

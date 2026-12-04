@@ -1,4 +1,4 @@
-//! Search filters (S4): `tag:x`, `#x`, `folder:x` and `source:x` combine with words.
+//! Search filters (S4, S8): long forms, short forms and `#x` combine with words.
 
 use notetaker_lib::{index::Index, vault::Vault};
 use tempfile::{TempDir, tempdir};
@@ -42,12 +42,42 @@ fn filters_alone_list_matching_notes_without_snippets() {
 }
 
 #[test]
-fn folder_filter_matches_whole_segments_and_subfolders() {
+fn folder_filter_matches_path_prefixes_and_subfolders() {
     let (_root, _data, index) = fixture();
-    assert_eq!(titles(&index, "folder:proyectos palabra"), ["Alfa", "Delta"]);
+    assert_eq!(titles(&index, "folder:proyectos palabra"), ["Alfa", "Delta", "Eps"]);
     assert_eq!(titles(&index, "folder:\"Proyectos/Sub\""), ["Delta"]);
     assert_eq!(titles(&index, "folder:/Proyectos/"), ["Alfa", "Delta"]);
-    assert!(titles(&index, "folder:Proy").is_empty());
+    assert_eq!(titles(&index, "folder:Proy"), ["Alfa", "Delta", "Eps"]);
+}
+
+#[test]
+fn tag_and_source_filters_accept_case_insensitive_aliases_and_prefixes() {
+    let (_root, _data, index) = fixture();
+    for query in ["T:PRoY alfa", "Tag:PRoY alfa", "#PRoY alfa", "t:#proy alfa"] {
+        assert_eq!(titles(&index, query), ["Alfa"], "{query}");
+    }
+    for query in ["S:AG palabra", "source:AG palabra"] {
+        assert_eq!(titles(&index, query), ["Delta"], "{query}");
+    }
+    assert!(titles(&index, "t:proy s:ag").is_empty());
+}
+
+#[test]
+fn short_folder_filter_matches_only_folders_and_accepts_quoted_prefixes() {
+    let root = tempdir().unwrap();
+    let data = tempdir().unwrap();
+    let vault = Vault::new(root.path());
+    vault.create_in("Diario/2026/12", "Daily", "---\nsource: agent\n---\n#proyecto").unwrap();
+    vault.create_in("Diario/1999", "Old", "").unwrap();
+    vault.create("Diario reference", "").unwrap();
+    vault.create_in("Álbum abierto/Sub", "Photo", "").unwrap();
+    let index = Index::open(data.path(), vault.path()).unwrap();
+    assert_eq!(titles(&index, "F:Dia"), ["Daily", "Old"]);
+    assert_eq!(titles(&index, "f:Diario/20"), ["Daily"]);
+    assert_eq!(titles(&index, "f:\"álbum ab\""), ["Photo"]);
+    for query in ["f:Di_rio", "f:Dia%", r"f:Dia\", "t:pr%", "s:a_ent"] {
+        assert!(titles(&index, query).is_empty(), "{query}");
+    }
 }
 
 #[test]

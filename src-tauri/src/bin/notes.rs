@@ -42,6 +42,9 @@ enum Command {
     /// Print a note's content
     Read { title: String },
     /// Full-text search: one `<title>\t<snippet>` line per result
+    ///
+    /// Filters match case-insensitive prefixes: t: (tag: or #), f: (folder:),
+    /// and s: (source:). Use double quotes around folder values with spaces.
     Search { query: String },
     /// Notes that reference [[title]]
     Backlinks { title: String },

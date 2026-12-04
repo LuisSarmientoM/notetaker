@@ -9,14 +9,16 @@ use std::path::{Path, PathBuf};
 use vault::{Fingerprint, NoteFile, Vault, title_key};
 
 /// Bump when the schema changes: an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 const SCHEMA: &str = "
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 CREATE TABLE notes (
   id     INTEGER PRIMARY KEY,
   title  TEXT NOT NULL UNIQUE COLLATE NOCASE,
   path   TEXT NOT NULL,
   source TEXT,
+  folder_key TEXT NOT NULL,
+  source_key TEXT,
   mtime  INTEGER NOT NULL,
   size   INTEGER NOT NULL
 );
@@ -192,11 +194,18 @@ impl Index {
         let body = meta::split(&content).1;
         let title = &file.title;
         let Fingerprint { mtime, size } = file.fingerprint;
+        // SQLite's built-in lowercase only handles ASCII. Store normalized filter keys
+        // without changing the original path and source shown in the UI.
+        let folder_key = title_key(&file.folder());
+        let source_key = source.as_deref().map(title_key);
         let id: i64 = tx.query_row(
-            "INSERT INTO notes(title, path, source, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(title) DO UPDATE SET title = excluded.title, path = excluded.path, source = excluded.source, mtime = excluded.mtime, size = excluded.size
+            "INSERT INTO notes(title, path, source, folder_key, source_key, mtime, size)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(title) DO UPDATE SET title = excluded.title, path = excluded.path,
+                 source = excluded.source, folder_key = excluded.folder_key,
+                 source_key = excluded.source_key, mtime = excluded.mtime, size = excluded.size
              RETURNING id",
-            params![title, file.rel_path(), source, mtime, size], |row| row.get(0),
+            params![title, file.rel_path(), source, folder_key, source_key, mtime, size], |row| row.get(0),
         )?;
         tx.execute("DELETE FROM tags WHERE note_id = ?", [id])?;
         tx.execute("DELETE FROM links WHERE source_id = ?", [id])?;
@@ -261,8 +270,10 @@ impl Index {
         Ok(changes)
     }
 
-    /// Search words and AND-combined `tag:value` (or `#value`), `folder:value`,
-    /// and `source:value` filters. Double quotes keep spaces in a value.
+    /// Search words and AND-combined filters: `t:`/`tag:` (or `#`),
+    /// `f:`/`folder:`, and `s:`/`source:`. Filter values are literal,
+    /// case-insensitive prefixes of the tag, folder path, or source.
+    /// Double quotes keep spaces in a value.
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>, Error> {
         let query = query.replace('\0', " ");
         let mut quoted = false;
@@ -281,23 +292,27 @@ impl Index {
             } else {
                 token.split_once(':').unwrap_or(("", token))
             };
-            let (condition, value) = match prefix {
-                p if p.eq_ignore_ascii_case("tag") => {
+            let (condition, value) = match prefix.to_ascii_lowercase().as_str() {
+                "t" | "tag" => {
                     let tag = value.replace('"', "");
                     let tag = tag.strip_prefix('#').unwrap_or(&tag);
-                    ("EXISTS (SELECT 1 FROM tags WHERE note_id = notes.id AND tag = ?)", title_key(tag))
+                    ("EXISTS (SELECT 1 FROM tags WHERE note_id = notes.id AND instr(tag, ?) = 1)", title_key(tag))
                 }
-                p if p.eq_ignore_ascii_case("folder") => {
-                    let folder = value.replace('"', "");
-                    let folder = folder.trim_matches('/');
+                "f" | "folder" => {
+                    let value = value.replace('"', "");
+                    let folder = value.trim_matches('/');
                     if folder.is_empty() {
                         continue;
                     }
-                    // Include the slash to match whole segments, with no wildcard interpretation.
-                    ("instr(lower(notes.path), lower(?)) = 1", format!("{folder}/"))
+                    let mut key = title_key(folder);
+                    // An explicit trailing slash still selects the folder and its descendants.
+                    if value.ends_with('/') {
+                        key.push('/');
+                    }
+                    ("instr(notes.folder_key || '/', ?) = 1", key)
                 }
-                p if p.eq_ignore_ascii_case("source") => {
-                    ("notes.source = ? COLLATE NOCASE", value.replace('"', ""))
+                "s" | "source" => {
+                    ("instr(notes.source_key, ?) = 1", title_key(&value.replace('"', "")))
                 }
                 _ => {
                     words.push(format!("\"{}\"*", token.replace('"', "\"\"")));

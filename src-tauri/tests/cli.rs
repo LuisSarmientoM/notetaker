@@ -362,3 +362,21 @@ fn search_accepts_filters() {
     env.cmd(&["search", "tag:proyecto palabra"]).assert().code(0).stdout("A\tpalabra #proyecto\n").stderr("");
     env.cmd(&["search", "tag:proyecto"]).assert().code(0).stdout("A\t\n").stderr("");
 }
+
+#[test]
+fn search_accepts_a_short_tag_prefix() {
+    let env = Env::new();
+    write(&env.file("Database"), "databases #postgres");
+    write(&env.file("Other"), "databases #composite");
+    env.cmd(&["search", "t:pos"]).assert().code(0).stdout("Database\t\n").stderr("");
+}
+
+#[test]
+fn search_help_describes_prefix_filters() {
+    let env = Env::new();
+    let help = env.cmd(&["search", "--help"]).assert().code(0).stderr("").get_output().stdout.clone();
+    let help = String::from_utf8(help).unwrap();
+    for term in ["t:", "f:", "s:", "case-insensitive prefixes"] {
+        assert!(help.contains(term), "missing {term:?} in {help}");
+    }
+}
