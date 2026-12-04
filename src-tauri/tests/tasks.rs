@@ -22,7 +22,7 @@ fn extracts_tasks_outside_code_and_frontmatter_with_file_and_body_lines() {
         task(7, 3, true, "dos anidada"),
         task(8, 4, true, "tres"),
         task(17, 13, false, ""),
-        task(18, 14, false, "cuatro"),
+        task(18, 14, false, "cuatro  "),
     ]);
 }
 
@@ -142,4 +142,20 @@ fn reopening_an_index_keeps_its_data_without_a_rebuild() {
     fs::remove_file(f.vault.path().join("Casa.md")).unwrap();
     let index = Index::open(&data, f.vault.path()).unwrap();
     assert_eq!(rows(&index, "").len(), 3);
+}
+
+#[test]
+fn changed_trailing_whitespace_rejects_stale_toggle_without_writing() {
+    let dir = tempdir().unwrap();
+    let data = tempdir().unwrap();
+    let vault = Vault::new(dir.path());
+    let path = vault.path().join("N.md");
+    fs::write(&path, "- [ ] text  \n").unwrap();
+    let index = Index::open(data.path(), vault.path()).unwrap();
+    let hit = index.tasks("").unwrap().remove(0);
+    fs::write(&path, "- [ ] text \n").unwrap();
+    let before = fs::read(&path).unwrap();
+    let err = tasks::set_task(&vault, "N", hit.line, Some(&hit.text), true, "app").unwrap_err();
+    assert_eq!(err.to_string(), "la nota cambió");
+    assert_eq!(fs::read(&path).unwrap(), before);
 }

@@ -10,7 +10,9 @@ use serde::Serialize;
 use std::sync::LazyLock;
 
 static TASK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*[-*+] \[([ xX])\](?:[ \t]+(.*?))?[ \t]*$").unwrap());
+    // The text is the exact rest of the line after one separator, so a stale-line
+    // check also notices whitespace-only edits.
+    LazyLock::new(|| Regex::new(r"^\s*[-*+] \[([ xX])\](?:[ \t](.*))?$").unwrap());
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TaskLine {
