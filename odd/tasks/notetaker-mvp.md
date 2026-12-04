@@ -18,10 +18,10 @@ Implements `PLAN.md` (Tauri 2 + Svelte 5 notes app with a Markdown vault, SQLite
 ## Tasks
 
 - [x] T1 — S1 — inline — scaffold Vite + Svelte 5 + Tauri 2, deps, two bins — commit: scaffold
-- [ ] T2 — S2, S3, S4, S7 (rename test) — writer (backend) — `config.rs`, `vault.rs`, `parser.rs`, `index.rs` with tests
-- [ ] T3 — S5, S2 (commands) — writer (backend, same worker as T2) — `watcher.rs`, startup scan, `commands.rs`, `lib.rs` wiring and §5 commands
+- [x] T2 — S2, S3, S4, S7 (rename test) — writer (backend) — `config.rs`, `vault.rs`, `parser.rs`, `index.rs` with tests — commit 453c6c5
+- [x] T3 — S5, S2 (commands) — writer (backend, same worker as T2) — `watcher.rs`, startup scan, `commands.rs`, `lib.rs` wiring and §5 commands — commit 453c6c5
 - [x] T4 — S6, S7 (UI) — writer (frontend) — Svelte UI per PLAN §7 (done; build+check green; runtime pending T6)
-- [ ] T5 — S8, S9 — inline/writer after T2 — `bin/notes.rs`, integration tests, skill, install
+- [x] T5 — S8, S9 — inline/writer after T2 — `bin/notes.rs`, integration tests, skill, install — CLI + tests commit 7505001; installed to ~/.cargo/bin/notes, skill symlinked in ~/.claude/skills and ~/.agents/skills (user-approved)
 - [ ] T6 — S1, S5, S8 — inline — end-to-end checks (`tauri dev` launch, CLI-to-app sync)
 
 ## Log
@@ -29,3 +29,5 @@ Implements `PLAN.md` (Tauri 2 + Svelte 5 notes app with a Markdown vault, SQLite
 - L1 (user, 2026-12-03): "implementa esto" (referring to `PLAN.md`).
 - L2: Toolchain: Rust 1.100.1 via Homebrew rustup (`/opt/homebrew/opt/rustup/bin` must be on PATH), Node 26, npm 11. Frontend is plain Vite + Svelte 5 (not SvelteKit) to match PLAN §3.
 - L3: T4 committed as 8881926 (frontend + skill, ~890 lines, one behavior unit). Slice boundary: e392605 (scaffold) | 8881926 (UI). Backend T2/T3 will be its own slice. `npm run build` passes with a >500 kB chunk warning (acceptable for a local desktop bundle). UI runtime behavior is unverified until T6.
+- L4: T2/T3 committed 453c6c5 (backend, 11 tests: parser S3, index S4, rename S7, watcher/self-save S5, index rebuild S5). T5 CLI committed 7505001: 20 assert_cmd tests covering every §9 command, exit codes, exact stdout/stderr, empty stdin, rejected create byte-identical, vault resolution order (flag > NOTES_VAULT > app config > error), clap usage exit 2. Tests isolate HOME in a tempdir so the index/config never touch real user dirs. RED observed (19/20 failing on empty bin) before GREEN. cargo clippy --all-targets clean.
+- L5: T6 partial. Observed: `npm run tauri dev` builds and the app process stays alive (S1, default-run OK with two bins); `cargo install --path src-tauri --bin notes` puts `notes` on PATH and a smoke create/tags works (S8); skill symlinks created (S9). Watcher <1 s detection and self-save suppression are proven by Rust integration tests (S5). NOT observed by the agent: GUI-level checks (choose folder + restart persistence, editor/preview/shortcuts, CLI note appearing in the open window <1 s, index-file deletion + app restart) — these need a human at the window.
