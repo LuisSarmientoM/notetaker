@@ -451,10 +451,6 @@
     openOverlay({ kind: 'search', query })
   }
 
-  function searchTag(tag: string) {
-    openSearch(`tag:${tag} `)
-  }
-
   async function closeOverlay() {
     const previousFocus = overlayReturnFocus
     overlayReturnFocus = null
@@ -560,7 +556,11 @@
 
 {#snippet shortcutsButton()}
   <button type="button" class="help-button" aria-haspopup="dialog" aria-label="Atajos de teclado"
-    title={helpTitle} onclick={() => openOverlay({ kind: 'help' })}>?</button>
+    title={helpTitle} onclick={() => openOverlay({ kind: 'help' })}>
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" /><path d="M9.6 9.3a2.5 2.5 0 0 1 4.85.85c0 1.65-2.45 2.2-2.45 3.6" /><path d="M12 17h.01" />
+    </svg>
+  </button>
 {/snippet}
 
 {#if loading || vault === null}
@@ -579,9 +579,9 @@
   <footer class="shortcuts-bar welcome-shortcuts">{@render shortcutsButton()}</footer>
 {:else}
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
-    <Sidebar items={$notes} tags={$tags} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
+    <Sidebar items={$notes} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
       {busy} {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch}
-      onTasks={() => openOverlay({ kind: 'tasks' })} onTag={searchTag} onRename={focusRename}
+      onTasks={() => openOverlay({ kind: 'tasks' })} onRename={focusRename}
       onMove={(title) => openOverlay({ kind: 'move', title })}
       onDelete={(title) => openOverlay({ kind: 'delete', title })} />
     <main class="reading-pane">
@@ -685,11 +685,13 @@
   .shortcuts-bar { display: flex; padding: 0.4rem 0.75rem; }
   .workspace .shortcuts-bar {
     grid-area: 2 / 1; border-inline-end: 1px solid var(--border); background: var(--bg-sidebar);
+    border-block-start: 1px solid var(--border); padding: 0.5rem 0.75rem;
   }
   .sidebar-collapsed .shortcuts-bar { border: 0; background: var(--bg); }
+  .help-button { border-radius: 50%; }
   .welcome-shortcuts { position: fixed; inset-inline-start: 0; inset-block-end: 0; }
-  .help-button { width: 1.95rem; height: 1.95rem; padding: 0; background: var(--bg-input); color: var(--text-muted); }
-  .help-button:hover { background: var(--bg-active); color: var(--text); }
+  .help-button { display: inline-grid; place-items: center; width: 1.95rem; height: 1.95rem; padding: 0; background: transparent; color: var(--text-muted); }
+  .help-button:hover { background: var(--bg-input); color: var(--text); }
   .note-controls {
     display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center;
     gap: 1.25rem; padding: 1.15rem 1.5rem 0; color: var(--text-muted); font-size: 0.9rem;
