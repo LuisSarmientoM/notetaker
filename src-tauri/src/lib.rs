@@ -48,6 +48,7 @@ pub fn run() {
             commands::create_note,
             commands::list_templates,
             commands::list_tasks,
+            commands::list_dated_tasks,
             commands::set_task,
             commands::open_daily,
             commands::save_attachment,

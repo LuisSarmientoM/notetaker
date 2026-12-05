@@ -148,11 +148,18 @@ pub(crate) fn create_note(state: State<'_, Backend>, location: String, template:
     })
 }
 
-/// Opens today's local daily note and returns its title.
+/// Opens the daily note of `date` (`YYYY-MM-DD`, default today), creating it
+/// from the Diario template when missing, and returns its title.
 #[tauri::command]
-pub(crate) fn open_daily(state: State<'_, Backend>) -> Result<String, String> {
+pub(crate) fn open_daily(state: State<'_, Backend>, date: Option<String>) -> Result<String, String> {
+    let now = Local::now().naive_local();
+    let now = match date.as_deref() {
+        Some(value) => crate::daily::parse_iso_date(value)
+            .ok_or_else(|| format!("invalid date: {value}"))?
+            .and_time(now.time()),
+        None => now,
+    };
     state.with_vault(|active| {
-        let now = Local::now().naive_local();
         let content = meta::stamp_new(&template::daily_body(&active.vault, now).map_err(message)?, APP, &meta::now());
         let (file, created) = active.vault.open_or_create_daily(now.date(), &content).map_err(message)?;
         if created {
@@ -192,6 +199,12 @@ pub(crate) fn rename_note(state: State<'_, Backend>, old: String, new: String) -
 #[tauri::command]
 pub(crate) fn list_tasks(state: State<'_, Backend>, query: String) -> Result<Vec<TaskHit>, String> {
     state.with_vault(|active| active.index.tasks(&query).map_err(message))
+}
+
+/// Tasks due between `from` and `to` (inclusive `YYYY-MM-DD`), done or not.
+#[tauri::command]
+pub(crate) fn list_dated_tasks(state: State<'_, Backend>, from: String, to: String) -> Result<Vec<TaskHit>, String> {
+    state.with_vault(|active| active.index.dated_tasks(&from, &to).map_err(message))
 }
 
 /// Checks or unchecks file line `line` if it still reads `text`; otherwise fails

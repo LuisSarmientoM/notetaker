@@ -14,7 +14,8 @@ const NOT_TEMPLATE: &str = "notes.folder_key != 'plantillas' AND instr(notes.fol
 
 // 5: notes in Plantillas/ are stored without tags or full-text rows.
 // 6: tasks table. `open_checked` writes this version after creating SCHEMA.
-const SCHEMA_VERSION: i64 = 6;
+// 7: tasks.due (trailing `@YYYY-MM-DD`) for the calendar.
+const SCHEMA_VERSION: i64 = 7;
 const SCHEMA: &str = "
 CREATE TABLE notes (
   id     INTEGER PRIMARY KEY,
@@ -43,8 +44,10 @@ CREATE TABLE tasks (
   body_line INTEGER NOT NULL,
   done      INTEGER NOT NULL,
   text      TEXT NOT NULL,
+  due       TEXT,
   PRIMARY KEY (note_id, line)
 );
+CREATE INDEX tasks_due ON tasks(due) WHERE due IS NOT NULL;
 CREATE VIRTUAL TABLE notes_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2');
 ";
 
@@ -123,6 +126,23 @@ pub struct TaskHit {
     pub body_line: usize,
     pub done: bool,
     pub text: String,
+    /// ISO due date from a trailing `@YYYY-MM-DD`.
+    pub due: Option<String>,
+}
+
+const TASK_COLUMNS: &str = "notes.title, notes.path, tasks.line, tasks.body_line, tasks.done, tasks.text, tasks.due";
+
+fn task_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskHit> {
+    let path: String = row.get(1)?;
+    Ok(TaskHit {
+        title: row.get(0)?,
+        folder: path.rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default(),
+        line: row.get::<_, i64>(2)? as usize,
+        body_line: row.get::<_, i64>(3)? as usize,
+        done: row.get(4)?,
+        text: row.get(5)?,
+        due: row.get(6)?,
+    })
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -187,9 +207,9 @@ impl Index {
                 return Err(Error::InvalidIndex);
             }
             let required: u64 = tx.query_row(
-                "SELECT count(*) FROM sqlite_schema WHERE (type = 'table' AND name IN ('notes','tags','links','tasks','notes_fts')) OR (type = 'index' AND name = 'links_target')", [], |row| row.get(0),
+                "SELECT count(*) FROM sqlite_schema WHERE (type = 'table' AND name IN ('notes','tags','links','tasks','notes_fts')) OR (type = 'index' AND name IN ('links_target','tasks_due'))", [], |row| row.get(0),
             )?;
-            if required != 6 {
+            if required != 7 {
                 return Err(Error::InvalidIndex);
             }
             tx.execute("INSERT INTO notes_fts(notes_fts) VALUES ('integrity-check')", [])?;
@@ -247,8 +267,8 @@ impl Index {
             tx.execute("INSERT INTO notes_fts(rowid, title, body) VALUES (?1, ?2, ?3)", params![id, title, body])?;
             for task in tasks::extract(&content) {
                 tx.execute(
-                    "INSERT INTO tasks(note_id, line, body_line, done, text) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![id, task.line as i64, task.body_line as i64, task.done, task.text],
+                    "INSERT INTO tasks(note_id, line, body_line, done, text, due) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![id, task.line as i64, task.body_line as i64, task.done, task.text, task.due],
                 )?;
             }
         }
@@ -344,27 +364,30 @@ impl Index {
         }
         let filter = if conditions.is_empty() { String::new() } else { format!("WHERE {}", conditions.join(" AND ")) };
         let sql = format!(
-            "SELECT notes.title, notes.path, tasks.line, tasks.body_line, tasks.done, tasks.text
+            "SELECT {TASK_COLUMNS}
              FROM tasks JOIN notes ON notes.id = tasks.note_id {filter}
              ORDER BY notes.title COLLATE NOCASE, tasks.line",
         );
         let words: Vec<_> = words.iter().map(|word| word.to_lowercase()).collect();
         let mut stmt = self.conn.prepare(&sql)?;
-        let hits = stmt.query_map(rusqlite::params_from_iter(values), |row| {
-            let path: String = row.get(1)?;
-            Ok(TaskHit {
-                title: row.get(0)?,
-                folder: path.rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default(),
-                line: row.get::<_, i64>(2)? as usize,
-                body_line: row.get::<_, i64>(3)? as usize,
-                done: row.get(4)?,
-                text: row.get(5)?,
-            })
-        })?.collect::<Result<Vec<_>, _>>()?;
+        let hits = stmt.query_map(rusqlite::params_from_iter(values), task_hit)?.collect::<Result<Vec<_>, _>>()?;
         Ok(hits.into_iter().filter(|hit| {
             let text = hit.text.to_lowercase();
             words.iter().all(|word| text.contains(word.as_str()))
         }).collect())
+    }
+
+    /// Pending and completed tasks due between `from` and `to` (inclusive ISO
+    /// dates), ordered by date, note title and line.
+    pub fn dated_tasks(&self, from: &str, to: &str) -> Result<Vec<TaskHit>, Error> {
+        let sql = format!(
+            "SELECT {TASK_COLUMNS}
+             FROM tasks JOIN notes ON notes.id = tasks.note_id
+             WHERE tasks.due BETWEEN ?1 AND ?2
+             ORDER BY tasks.due, notes.title COLLATE NOCASE, tasks.line",
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        Ok(stmt.query_map(params![from, to], task_hit)?.collect::<Result<_, _>>()?)
     }
 }
 

@@ -1,0 +1,34 @@
+# Notetaker calendar
+
+Objective: a month calendar to open any day's daily note and see tasks dated that day. Branch: `feat/calendar` (from main 703c733).
+Own Svelte component (not Cally) so it can grow; the user plans more additions later.
+
+## Specs
+
+- S1 — Calendar panel opened with ⌘⇧C (Ctrl+Shift+C elsewhere) and from a button at the bottom of the sidebar, at the level of the "?" help button. Listed in the shortcuts help. ⌘C (copy) stays untouched.
+- S2 — Month grid in the style of Cally ("https://wicky.nillia.ms/cally/"): previous/next month, today highlighted, keyboard navigation between days.
+- S3 — Picking a day: "Abrir o crear la nota diaria de ese día" — opens Diario/YYYY/MM/DD-MM-YYYY, creating it from the Diario template when missing (same as ⌘D does for today).
+- S4 — "Mostrar tareas con fecha de ese día": a task is dated by "@2026-12-05 al final" of its text (`- [ ] Llamar a Ana @2026-12-05`). Tasks without an explicit date do not count, even inside a daily note ("No, solo con fecha explícita"). The selected day lists its dated tasks and they can be checked/unchecked.
+- S5 — Days that have dated tasks are marked in the grid.
+- S6 — "festivos colombia": Colombian public holidays are marked in the grid and named for the selected day. Computed locally (Easter-based dates and Ley Emiliani moves to Monday), no network.
+- S7 — "recordatorios sin nota": reminders that are not notes, stored in "un archivo pero que no esté visible en la app, pero que si pueda acceder a ella" — a file inside a hidden vault folder (dot-folder, like `.papelera`), readable and editable outside the app. A reminder has a date and time and fires a "Notificación del sistema" at that time (only while the app is running). Reminders show on their day in the calendar.
+- S8 — "tareas recurrentes (tipo hacear la casa todos los miercoles)": written as "@cada miércoles" at the end of a task (`- [ ] Hacer aseo @cada miércoles`; also `@cada día`, `@cada mes 15`, `@cada lunes y jueves`). They appear on every matching day of the calendar.
+- S9 — Completing a recurring task: "Solo se marca esa fecha" — the task line does not change; the completed dates are stored outside the note (hidden vault folder, as S7) and only that occurrence shows as done.
+
+## Tasks
+
+- T1 — S3, S4 backend: `open_daily` for an arbitrary date, `@date` parsing in task index, query of dated tasks by month. Route: inline. Commit: —
+- T2 — S1, S2, S4, S5 frontend: Calendar component, shortcut, bottom-bar button next to "?", help entry. Route: inline. Commit: —
+- T3 — S6 Colombian holidays (pure function + tests, shown in grid). Route: inline. Commit: —
+- T4 — S8, S9 recurring tasks: `@cada …` parsing, occurrence expansion per month, per-date completion store. Route: inline. Commit: —
+- T5 — S7 reminders: hidden file format, CRUD from calendar, system notifications (new Tauri notification plugin — Risk item 5). Route: inline. Commit: —
+
+## Log
+
+- L1 — User (2026-12-05): "ahora quiero un calendario, hace un tiempo usé https://wicky.nillia.ms/cally/ y me gustó"
+- L2 — Placement: "atajo de teclado, acceso abajo al nivel de ?". Behavior: "Abrir o crear la nota diaria de ese día", "Mostrar tareas con fecha de ese día".
+- L3 — Implementation: "si lo hacemos con svelte será tan optimizado como cally? tengo otras cosas que quiero agregarle" → own Svelte component (reuses the Svelte runtime already shipped; easier to extend).
+- L4 — Task date: "@2026-12-05 al final"; daily-note tasks: "No, solo con fecha explícita".
+- L5 — Shortcut: user asked "cmd + c"; it collides with copy, so the user chose ⌘⇧C.
+- L6 — User: "festivos colombia, recordatorios sin nota, tareas recurrentes (tipo hacear la casa todos los miercoles)".
+- L7 — Reminder storage: "un archivo pero que no esté visible en la app, pero que si pueda acceder a ella"; on time: "Notificación del sistema". Recurrence: "@cada miércoles"; completing: "Solo se marca esa fecha".

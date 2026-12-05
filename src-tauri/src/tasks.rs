@@ -14,12 +14,23 @@ static TASK: LazyLock<Regex> =
     // check also notices whitespace-only edits.
     LazyLock::new(|| Regex::new(r"^\s*[-*+] \[([ xX])\](?:[ \t](.*))?$").unwrap());
 
+/// An explicit due date: `@YYYY-MM-DD` at the end of the text, alone or after whitespace.
+static DUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)@(\d{4}-\d{2}-\d{2})\s*$").unwrap());
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TaskLine {
     pub line: usize,
     pub body_line: usize,
     pub done: bool,
     pub text: String,
+    /// ISO date from a trailing `@YYYY-MM-DD`; `None` when absent or not a real date.
+    pub due: Option<String>,
+}
+
+/// The task's due date, if its text ends with a valid `@YYYY-MM-DD`.
+pub fn due_date(text: &str) -> Option<String> {
+    let date = DUE.captures(text)?.get(1)?.as_str();
+    crate::daily::parse_iso_date(date).map(|_| date.to_owned())
 }
 
 /// Number of lines taken by the frontmatter block (0 without one).
@@ -62,7 +73,8 @@ pub fn extract(markdown: &str) -> Vec<TaskLine> {
             continue;
         }
         if let Some((done, text, _)) = parse(line) {
-            tasks.push(TaskLine { line: offset + index + 1, body_line: index + 1, done, text });
+            let due = due_date(&text);
+            tasks.push(TaskLine { line: offset + index + 1, body_line: index + 1, done, text, due });
         }
     }
     tasks

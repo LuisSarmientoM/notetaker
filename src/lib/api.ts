@@ -7,7 +7,7 @@ export type NoteMeta = { source: string | null; created: string | null; updated:
 export type NoteDoc = { title: string; folder: string; body: string; meta: NoteMeta }
 export type SearchResult = { title: string; snippet: string }
 /** `line` counts from the start of the file; `body_line` counts from the start of the editor body. */
-export type TaskHit = { title: string; folder: string; line: number; body_line: number; done: boolean; text: string }
+export type TaskHit = { title: string; folder: string; line: number; body_line: number; done: boolean; text: string; due: string | null }
 export type TagSummary = { tag: string; count: number }
 export type VaultChange = { changed: string[]; removed: string[] }
 
@@ -16,7 +16,8 @@ export const api = {
   setVault: (path: string) => invoke<void>('set_vault', { path }),
   listNotes: () => invoke<NoteSummary[]>('list_notes'),
   readNote: (title: string) => invoke<NoteDoc>('read_note', { title }),
-  openDaily: () => invoke<string>('open_daily'),
+  /** Opens or creates the daily note of `date` (`YYYY-MM-DD`, default today). */
+  openDaily: (date?: string) => invoke<string>('open_daily', { date: date ?? null }),
   saveAttachment: (bytes: Uint8Array, ext: string) =>
     invoke<string>('save_attachment', bytes, { headers: { 'x-ext': ext } }),
   /** Saves the body; the backend keeps the frontmatter and stamps the edit. */
@@ -30,6 +31,8 @@ export const api = {
   deleteNote: (title: string) => invoke<void>('delete_note', { title }),
   search: (query: string) => invoke<SearchResult[]>('search', { query }),
   listTasks: (query: string) => invoke<TaskHit[]>('list_tasks', { query }),
+  /** Done and pending tasks due between `from` and `to` (inclusive `YYYY-MM-DD`). */
+  listDatedTasks: (from: string, to: string) => invoke<TaskHit[]>('list_dated_tasks', { from, to }),
   setTask: (title: string, line: number, text: string, done: boolean) =>
     invoke<void>('set_task', { title, line, text, done }),
   listTags: () => invoke<TagSummary[]>('list_tags'),
