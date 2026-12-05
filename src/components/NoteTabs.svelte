@@ -89,8 +89,9 @@
     padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--bg);
   }
   .tabs { display: flex; min-width: 0; gap: 0.25rem; overflow-x: auto; }
+  /* A cap relative to the strip would leave the space of the untruncated title before +. */
   .chip {
-    display: flex; flex: 0 0 auto; min-width: 0; max-width: min(15rem, 70%);
+    display: flex; flex: 0 0 auto; min-width: 0; max-width: min(15rem, 52vw);
     border: 1px solid var(--border); border-radius: 0.4rem; color: var(--text-muted);
   }
   .chip.selected { border-color: var(--accent); background: var(--bg-active); color: var(--text); }

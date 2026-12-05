@@ -9,7 +9,7 @@ Built with Tauri 2 (Rust), Svelte 5, TypeScript, CodeMirror 6 and SQLite FTS5.
 ## Features
 
 - **Live preview editor**: Markdown markup is hidden except on the line you are editing. Headings, checkboxes, images, tables, code blocks and horizontal rules render inline. `Cmd/Ctrl+E` toggles the raw source.
-- **Note tabs**: opening a note reuses the active tab. To keep it open, first use `+` or `Cmd/Ctrl+Shift+T` to open an empty tab. Use `×` or `Cmd/Ctrl+W` to close a tab without deleting the note or closing the app. With no tabs open, the close shortcut does nothing. From the tab bar, use the arrow keys to move focus, Enter to switch, or Delete to close.
+- **Note tabs**: opening a note reuses the active tab. To keep it open, first use `+` or `Cmd/Ctrl+Shift+T` to open an empty tab. If saving the current note fails, the new tab stays open in the bar and the draft stays in the active tab. Use `×` or `Cmd/Ctrl+W` to close a tab without deleting the note or closing the app. With no tabs open, the close shortcut does nothing. From the tab bar, use the arrow keys to move focus, Enter to switch, or Delete to close.
 - **Links and tags**: `[[Note title]]` links (`Cmd/Ctrl`+click to open, broken links create the note) and inline `#tags`, both autocompleted while typing. Backlinks are listed under each note.
 - **Folders**: notes can live in nested folders. Titles are unique across the vault, so links keep working when a note moves.
 - **Search** (`Cmd/Ctrl+K`): full-text search with `t:` (tag), `f:` (folder) and `s:` (source) prefix filters and keyboard completion.

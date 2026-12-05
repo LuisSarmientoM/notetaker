@@ -265,9 +265,10 @@
 
   function newTab() {
     return runAction(async () => {
-      await flushSave()
       const id = ++nextTabId
+      // Keep the new tab even if an unsaved draft prevents switching to it.
       openTabs = addNoteTab(openTabs, id)
+      await flushSave()
       setActiveTab(id, null)
       creating = false
       await tick()
@@ -642,6 +643,7 @@
               {/key}
             {:else if selected && !creating}
               <p class="empty">Selecciona una nota o crea una nueva.</p>
+              <button type="button" class="link" disabled={busy} onclick={() => openSearch()}>Buscar nota…</button>
             {/if}
           </div>
         {/each}
