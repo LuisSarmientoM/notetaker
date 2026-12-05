@@ -5,6 +5,18 @@ const pressed = (key: string, mods: Partial<KeyboardEvent> = {}) => ({
   key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods,
 })
 
+describe('calendar shortcut', () => {
+  it('opens the calendar with Cmd/Ctrl+Shift+C', () => {
+    expect(shortcutForEvent(pressed('C', { metaKey: true, shiftKey: true }))).toBe('calendar')
+    expect(shortcutForEvent(pressed('C', { ctrlKey: true, shiftKey: true }))).toBe('calendar')
+  })
+
+  it('leaves Cmd/Ctrl+C to copy', () => {
+    expect(shortcutForEvent(pressed('c', { metaKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed('c', { ctrlKey: true }))).toBeUndefined()
+  })
+})
+
 describe('shortcut help', () => {
   it.each([
     ['MacIntel', '', '⌘'],
@@ -32,7 +44,7 @@ describe('shortcut help', () => {
 
   it('lists every requested key in its group', () => {
     expect(shortcutGroups.map(({ title, shortcuts }) => [title, shortcuts.map(({ key }) => key)])).toEqual([
-      ['General', ['n', 'k', 'e', 'b', 'd', 't', 'Shift+T', 'w', '?']],
+      ['General', ['n', 'k', 'e', 'b', 'd', 'Shift+C', 't', 'Shift+T', 'w', '?']],
       ['Editor', ['[[', '#', 'Tab', 'Pegar imagen']],
       ['Pestañas de notas', ['←/→', 'Inicio/Fin', 'Enter/Espacio', 'Supr']],
       ['Búsqueda', ['↑/↓', 'Enter', 'Tab', 'Esc']],

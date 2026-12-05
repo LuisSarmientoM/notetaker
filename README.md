@@ -16,6 +16,7 @@ Built with Tauri 2 (Rust), Svelte 5, TypeScript, CodeMirror 6 and SQLite FTS5.
 - **Daily notes** (`Cmd/Ctrl+D`): `Diario/<year>/<month>/<dd-mm-yyyy>.md`.
 - **Templates**: notes in `Plantillas/` with `{{date}}`, `{{time}}`, `{{title}}` and `{{yesterday}}` variables. `Plantillas/Diario` is used for daily notes.
 - **Tasks** (`Cmd/Ctrl+T`): every `- [ ]` across the vault, grouped by note, with filters. Checking a task edits only that line. End a task with `@YYYY-MM-DD` to give it a due date.
+- **Calendar** (`Cmd/Ctrl+Shift+C`, or the calendar button next to `?`): a month view that marks days with dated tasks. Click a day to see its tasks; double-click it, press Enter, or use "Abrir nota del día" to open or create that day's daily note. Arrows move by day/week, Home/End to the week edges, PageUp/PageDown by month.
 - **Pasted images** are saved to `attachments/`.
 - **Metadata**: each note records `source` (`app` or `agent`), `created`, `updated` and `updated_by` in its frontmatter, so you can tell what an agent wrote.
 - **Trash**: deleted notes move to `.papelera/<YYYY-MM>/`. Months before the current one are emptied automatically.

@@ -5,6 +5,7 @@
   import Sidebar from './components/Sidebar.svelte'
   import SearchPalette from './components/SearchPalette.svelte'
   import TasksPanel from './components/TasksPanel.svelte'
+  import CalendarPanel from './components/CalendarPanel.svelte'
   import ShortcutsHelp from './components/ShortcutsHelp.svelte'
   import Editor from './components/Editor.svelte'
   import Backlinks from './components/Backlinks.svelte'
@@ -35,7 +36,7 @@
   let detailsVisible = $state(readDetailsVisible())
   let sidebarToggleButton = $state<HTMLButtonElement>()
   const sidebarToggleLabel = $derived(sidebarCollapsed ? 'Mostrar barra lateral' : 'Ocultar barra lateral')
-  type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'help' }
+  type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'calendar' | 'help' }
     | { kind: 'move' | 'delete'; title: string }
   let overlay = $state<Overlay | null>(null)
   let overlayReturnFocus: HTMLElement | null = null
@@ -43,6 +44,7 @@
   let focusNonce = 0
   const modifier = shortcutModifier(navigator.platform, navigator.userAgent)
   const helpTitle = `${generalShortcuts.help.description} (${formatShortcut(generalShortcuts.help.key, modifier)})`
+  const calendarTitle = `${generalShortcuts.calendar.description} (${formatShortcut(generalShortcuts.calendar.key, modifier)})`
   let creating = $state(false)
   let newTitle = $state('')
   let templates = $state<string[]>([])
@@ -358,7 +360,12 @@
   }
 
   function openDaily() {
-    return selectNote(api.openDaily)
+    return selectNote(() => api.openDaily())
+  }
+
+  async function openDayFromCalendar(iso: string) {
+    await closeOverlay()
+    await selectNote(() => api.openDaily(iso))
   }
 
   async function startNew(folder?: string) {
@@ -546,6 +553,7 @@
       case 'search': openSearch(); break
       case 'daily': void openDaily(); break
       case 'tasks': openOverlay({ kind: 'tasks' }); break
+      case 'calendar': openOverlay({ kind: 'calendar' }); break
       case 'help': openOverlay({ kind: 'help' }); break
       case 'preview': if (activeTitle && !busy) toggleEditorMode(); break
     }
@@ -553,6 +561,15 @@
 </script>
 
 <svelte:window onkeydowncapture={shortcuts} oncontextmenucapture={suppressContextMenu} />
+
+{#snippet calendarButton()}
+  <button type="button" class="help-button" aria-haspopup="dialog" aria-label="Calendario"
+    title={calendarTitle} disabled={busy} onclick={() => openOverlay({ kind: 'calendar' })}>
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M3.5 10h17" /><path d="M8 3v4" /><path d="M16 3v4" />
+    </svg>
+  </button>
+{/snippet}
 
 {#snippet shortcutsButton()}
   <button type="button" class="help-button" aria-haspopup="dialog" aria-label="Atajos de teclado"
@@ -652,7 +669,7 @@
         {/if}
       </div>
     </main>
-    <footer class="shortcuts-bar">{@render shortcutsButton()}</footer>
+    <footer class="shortcuts-bar">{@render calendarButton()}{@render shortcutsButton()}</footer>
   </div>
 {/if}
 
@@ -660,6 +677,9 @@
   <SearchPalette initialQuery={overlay.query} {refreshVersion} onSelect={selectSearchResult} onClose={closeOverlay} />
 {:else if overlay?.kind === 'tasks'}
   <TasksPanel {refreshVersion} {busy} onToggle={toggleTask} onSelect={selectTask} onClose={closeOverlay} />
+{:else if overlay?.kind === 'calendar'}
+  <CalendarPanel {refreshVersion} {busy} onOpenDay={(iso) => void openDayFromCalendar(iso)} onToggle={toggleTask}
+    onSelect={selectTask} onClose={closeOverlay} />
 {:else if overlay?.kind === 'help'}
   <ShortcutsHelp {modifier} onClose={closeOverlay} />
 {:else if overlay?.kind === 'move'}
@@ -682,7 +702,7 @@
   .workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
   .reading-pane { grid-area: 1 / 2 / span 2; position: relative; overflow: auto; }
   .sidebar-collapsed .reading-pane { grid-area: 1 / 1; }
-  .shortcuts-bar { display: flex; padding: 0.4rem 0.75rem; }
+  .shortcuts-bar { display: flex; gap: 0.25rem; padding: 0.4rem 0.75rem; }
   .workspace .shortcuts-bar {
     grid-area: 2 / 1; border-inline-end: 1px solid var(--border); background: var(--bg-sidebar);
     border-block-start: 1px solid var(--border); padding: 0.5rem 0.75rem;

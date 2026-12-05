@@ -17,7 +17,7 @@ Own Svelte component (not Cally) so it can grow; the user plans more additions l
 
 ## Tasks
 
-- T1 — S3, S4 backend: `open_daily` for an arbitrary date, `@date` parsing in task index, query of dated tasks by month. Route: inline. Commit: —
+- T1 — S3, S4 backend: `open_daily` for an arbitrary date, `@date` parsing in task index, query of dated tasks by month. Route: inline. Commit: d078251 (done; 6 new Rust tests, full suite green).
 - T2 — S1, S2, S4, S5 frontend: Calendar component, shortcut, bottom-bar button next to "?", help entry. Route: inline. Commit: —
 - T3 — S6 Colombian holidays (pure function + tests, shown in grid). Route: inline. Commit: —
 - T4 — S8, S9 recurring tasks: `@cada …` parsing, occurrence expansion per month, per-date completion store. Route: inline. Commit: —
