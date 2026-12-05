@@ -1,6 +1,6 @@
 ---
 name: notes
-description: Save and look up information in the user's local notes vault with the `notes` CLI. Trigger: the user asks to save, record, note down or remember something in their notes, or asks what their notes say about a topic.
+description: Save and look up information in the user's local notes vault with the `notes` CLI. the Trigger is when the user asks to save, record, note down or remember something in their notes, or asks what their notes say about a topic.
 ---
 
 # Notes vault
