@@ -20,6 +20,8 @@ describe('shortcut help', () => {
     expect(formatShortcut('?', '⌘')).toBe('⌘?')
     expect(formatShortcut('?', 'Ctrl')).toBe('Ctrl+?')
     expect(formatShortcut('t', 'Ctrl')).toBe('Ctrl+T')
+    expect(formatShortcut('Shift+T', '⌘')).toBe('⌘⇧T')
+    expect(formatShortcut('Shift+T', 'Ctrl')).toBe('Ctrl+Shift+T')
   })
 
   it('describes the source toggle in shortcut help', () => {
@@ -30,8 +32,9 @@ describe('shortcut help', () => {
 
   it('lists every requested key in its group', () => {
     expect(shortcutGroups.map(({ title, shortcuts }) => [title, shortcuts.map(({ key }) => key)])).toEqual([
-      ['General', ['n', 'k', 'e', 'b', 'd', 't', '?']],
+      ['General', ['n', 'k', 'e', 'b', 'd', 't', 'Shift+T', 'w', '?']],
       ['Editor', ['[[', '#', 'Tab', 'Pegar imagen']],
+      ['Pestañas de notas', ['←/→', 'Inicio/Fin', 'Enter/Espacio', 'Supr']],
       ['Búsqueda', ['↑/↓', 'Enter', 'Tab', 'Esc']],
     ])
   })
@@ -42,8 +45,18 @@ describe('shortcutForEvent', () => {
     expect(shortcutForEvent(pressed('t', { metaKey: true }))).toBe('tasks')
     expect(shortcutForEvent(pressed('T', { ctrlKey: true }))).toBe('tasks')
     expect(shortcutForEvent(pressed('t'))).toBeUndefined()
-    expect(shortcutForEvent(pressed('T', { metaKey: true, shiftKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed('T', { metaKey: true, shiftKey: true }))).not.toBe('tasks')
     expect(shortcutForEvent(pressed('t', { ctrlKey: true, altKey: true }))).toBeUndefined()
+  })
+
+  it('opens a blank tab and closes a tab without changing the unshifted tasks shortcut', () => {
+    expect(shortcutForEvent(pressed('T', { metaKey: true, shiftKey: true }))).toBe('newTab')
+    expect(shortcutForEvent(pressed('T', { ctrlKey: true, shiftKey: true }))).toBe('newTab')
+    expect(shortcutForEvent(pressed('w', { metaKey: true }))).toBe('closeTab')
+    expect(shortcutForEvent(pressed('w', { ctrlKey: true }))).toBe('closeTab')
+    expect(shortcutForEvent(pressed('w'))).toBeUndefined()
+    expect(shortcutForEvent(pressed('W', { metaKey: true, shiftKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed('w', { ctrlKey: true, altKey: true }))).toBeUndefined()
   })
 
   it('accepts ? as well as the shifted slash layout, but no Alt variant', () => {

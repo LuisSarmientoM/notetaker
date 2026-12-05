@@ -19,3 +19,11 @@ export function expandNoteAncestors(expanded: Set<string>, folder: string): Set<
   const missing = folderAncestors(folder).filter((path) => !expanded.has(path))
   return missing.length ? new Set([...expanded, ...missing]) : expanded
 }
+
+/** Display label for a note inside the folder tree: "JDR - Entrega" in folder "JDR" reads "Entrega". */
+export function treeLabel(title: string, folder: string): string {
+  const name = folder.slice(folder.lastIndexOf('/') + 1)
+  if (!name) return title
+  const match = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[-–—:]\\s*(\\S.*)$`, 'iu').exec(title)
+  return match ? match[1] : title
+}

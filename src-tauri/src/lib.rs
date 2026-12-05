@@ -5,6 +5,8 @@ pub mod daily;
 pub mod index;
 pub mod meta;
 pub mod parser;
+#[cfg(target_os = "macos")]
+mod tab_menu;
 pub mod tasks;
 pub mod template;
 pub mod trash;
@@ -15,14 +17,20 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(tab_menu::build)
+        .on_menu_event(tab_menu::dispatch);
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::Backend::default())
         .setup(|app| {
             let start = || -> Result<(), String> {
                 if let Some(path) = config::load_vault(None).map_err(|err| err.to_string())? {
-                    app.state::<commands::Backend>().activate(app.handle(), &path, false)?;
+                    app.state::<commands::Backend>()
+                        .activate(app.handle(), &path, false)?;
                 }
                 Ok(())
             };

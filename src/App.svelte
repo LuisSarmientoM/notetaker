@@ -10,6 +10,7 @@
   import Backlinks from './components/Backlinks.svelte'
   import ConfirmDialog from './components/ConfirmDialog.svelte'
   import MoveDialog from './components/MoveDialog.svelte'
+  import NoteTabs from './components/NoteTabs.svelte'
   import { api } from './lib/api'
   import type { NoteDoc, TaskHit } from './lib/api'
   import { parseEditorMode } from './lib/livePreview'
@@ -17,6 +18,8 @@
   import { formatShortcut, generalShortcuts, shortcutForEvent, shortcutModifier } from './lib/shortcuts'
   import { activeNote, notes, tags, titleKey } from './lib/stores'
   import { folderAncestors } from './lib/tree'
+  import { addNoteTab, closeNoteTabs, navigateNoteTab, noteTabId, renameNoteTabs } from './lib/noteTabs'
+  import type { NoteTab } from './lib/noteTabs'
 
   let vault = $state<string | null>(null)
   let loading = $state(true)
@@ -49,6 +52,9 @@
   let titleInput = $state<HTMLInputElement>()
   let refreshVersion = $state(0)
   let references = $state<string[]>([])
+  let openTabs = $state<NoteTab[]>([])
+  let activeTabId = $state<number | null>(null)
+  let nextTabId = 0
 
   const activeTitle = $derived($activeNote?.title ?? null)
   const knownTitles = $derived(new Set($notes.map(({ title }) => titleKey(title))))
@@ -117,18 +123,20 @@
   }
 
   onMount(() => {
-    let unlisten: (() => void) | undefined
-    void api.onVaultChange(onVaultChange).then((stop) => {
+    const unsubscribers: (() => void)[] = []
+    const track = (stop: () => void) => {
       if (destroyed) stop()
-      else unlisten = stop
-    }).catch(showError)
+      else unsubscribers.push(stop)
+    }
+    void api.onVaultChange(onVaultChange).then(track).catch(showError)
+    void api.onTabShortcut(tabShortcut).then(track).catch(showError)
     void api.getVault().then((path) => {
       if (!destroyed) vault = path
     }).catch(showError).finally(() => { loading = false })
     return () => {
       destroyed = true
       clearTimeout(saveTimer)
-      unlisten?.()
+      for (const stop of unsubscribers) stop()
     }
   })
 
@@ -224,10 +232,104 @@
     await saveLatest()
   }
 
-  function setActive(doc: NoteDoc) {
+  function setActiveTab(id: number | null, doc: NoteDoc | null) {
+    activeTabId = id
     references = []
-    draftTitle = doc.title
-    activeNote.set({ title: doc.title, folder: doc.folder, meta: doc.meta, content: doc.body, savedContent: doc.body })
+    focusLine = null
+    draftTitle = doc?.title ?? ''
+    activeNote.set(doc && { title: doc.title, folder: doc.folder, meta: doc.meta, content: doc.body, savedContent: doc.body })
+  }
+
+  function showInTab(id: number, doc: NoteDoc) {
+    openTabs = navigateNoteTab(openTabs, id, doc.title)
+    setActiveTab(id, doc)
+  }
+
+  function showInCurrentTab(doc: NoteDoc) {
+    showInTab(activeTabId ?? openTabs[0]?.id ?? ++nextTabId, doc)
+  }
+
+  async function loadTab(tab: NoteTab) {
+    if (tab.title === null) setActiveTab(tab.id, null)
+    else showInTab(tab.id, await api.readNote(tab.title))
+  }
+
+  function isActiveNote(title: string) {
+    return activeTitle !== null && titleKey(activeTitle) === titleKey(title)
+  }
+
+  function focusTabBar() {
+    const id = activeTabId ?? openTabs[0]?.id
+    document.getElementById(id === undefined ? 'new-note-tab' : noteTabId('tab', id))?.focus()
+  }
+
+  function newTab() {
+    return runAction(async () => {
+      const id = ++nextTabId
+      // Keep the new tab even if an unsaved draft prevents switching to it.
+      openTabs = addNoteTab(openTabs, id)
+      await flushSave()
+      setActiveTab(id, null)
+      creating = false
+      await tick()
+      if (!overlay) focusTabBar()
+    })
+  }
+
+  function activateTab(id: number) {
+    const tab = openTabs.find((tab) => tab.id === id)
+    if (!tab || (id === activeTabId && (tab.title === null || get(activeNote)))) return
+    return runAction(async () => {
+      await flushSave()
+      await loadTab(tab)
+      creating = false
+    })
+  }
+
+  // Tabs hold navigation state, so removing one never deletes its file.
+  async function removeTabs(ids: number[]) {
+    const before = openTabs
+    const currentId = activeTabId
+    const { remaining, selected } = closeNoteTabs(before, ids, currentId)
+    openTabs = remaining
+    if (currentId === null || !ids.includes(currentId)) return
+    setActiveTab(selected?.id ?? null, null)
+    if (!selected) return
+    try {
+      await loadTab(selected)
+    } catch (problem) {
+      const current = await api.listNotes().catch(() => undefined)
+      if (!current || selected.title === null) throw problem
+      const available = new Set(current.map(({ title }) => titleKey(title)))
+      if (available.has(titleKey(selected.title))) throw problem
+      const missing = before.filter(({ title }) => title !== null && !available.has(titleKey(title)))
+      const next = closeNoteTabs(before, [...ids, ...missing.map(({ id }) => id)], currentId)
+      openTabs = next.remaining
+      setActiveTab(next.selected?.id ?? null, null)
+      if (next.selected) await loadTab(next.selected)
+    }
+  }
+
+  function removeNoteTabs(title: string) {
+    return removeTabs(openTabs.filter((tab) => tab.title !== null && titleKey(tab.title) === titleKey(title)).map(({ id }) => id))
+  }
+
+  async function closeTab(id: number) {
+    if (busy) return
+    // Closing an inactive tab must not invalidate a watcher read of the active note.
+    if (id !== activeTabId) return removeTabs([id])
+    await runAction(async () => {
+      await flushSave()
+      await removeTabs([id])
+    })
+    await tick()
+    if (!overlay && !openTabs.some((tab) => tab.id === id)) focusTabBar()
+  }
+
+  function tabShortcut(action: 'new-tab' | 'close-tab') {
+    if (vault === null) return
+    if (action === 'new-tab' && !overlay) void newTab()
+    if (action === 'close-tab' && activeTabId !== null) void closeTab(activeTabId)
   }
 
   function selectNote(target: string | (() => Promise<string>), createMissing = false) {
@@ -250,7 +352,7 @@
           refresh()
         }
       }
-      setActive(await api.readNote(title))
+      showInCurrentTab(await api.readNote(title))
       creating = false
     })
   }
@@ -279,7 +381,7 @@
       await flushSave()
       const created = await api.createNote(title, template)
       refresh()
-      setActive(await api.readNote(created))
+      showInCurrentTab(await api.readNote(created))
       creating = false
     })
   }
@@ -294,12 +396,16 @@
 
   function relocateNote(title: string, destination: string) {
     return runAction(async () => {
-      const wasActive = activeTitle !== null && titleKey(activeTitle) === titleKey(title)
       await flushSave()
       const renamed = await api.renameNote(title, destination)
+      openTabs = renameNoteTabs(openTabs, title, renamed)
       refresh()
-      // The backend may have rewritten references in the renamed note itself.
-      if (wasActive) setActive(await api.readNote(renamed))
+      const id = activeTabId
+      if (id !== null && isActiveNote(title)) {
+        // Reopen the renamed tab from disk; the backend may have rewritten links in its body.
+        setActiveTab(id, null)
+        showInTab(id, await api.readNote(renamed))
+      }
     })
   }
 
@@ -325,8 +431,8 @@
     void runAction(async () => {
       await flushSave()
       await api.deleteNote(title)
-      if (activeTitle !== null && titleKey(activeTitle) === titleKey(title)) activeNote.set(null)
       refresh()
+      await removeNoteTabs(title)
     })
   }
 
@@ -343,10 +449,6 @@
 
   function openSearch(query = '') {
     openOverlay({ kind: 'search', query })
-  }
-
-  function searchTag(tag: string) {
-    openSearch(`tag:${tag} `)
   }
 
   async function closeOverlay() {
@@ -418,7 +520,7 @@
       const list = await api.listNotes().catch(() => undefined)
       if (!stillCurrent()) return
       if (list && !list.some(({ title }) => titleKey(title) === titleKey(note.title))) {
-        activeNote.set(null)
+        await runAction(() => removeNoteTabs(note.title))
       } else {
         showError(problem)
       }
@@ -427,7 +529,14 @@
 
   function shortcuts(event: KeyboardEvent) {
     const action = shortcutForEvent(event)
-    if (!action || (vault === null && action !== 'help' && overlay === null)) return
+    if (!action) return
+    if (action === 'newTab' || action === 'closeTab') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) tabShortcut(action === 'newTab' ? 'new-tab' : 'close-tab')
+      return
+    }
+    if (vault === null && action !== 'help' && overlay === null) return
     event.preventDefault()
     event.stopPropagation()
     if (overlay !== null) return
@@ -447,7 +556,11 @@
 
 {#snippet shortcutsButton()}
   <button type="button" class="help-button" aria-haspopup="dialog" aria-label="Atajos de teclado"
-    title={helpTitle} onclick={() => openOverlay({ kind: 'help' })}>?</button>
+    title={helpTitle} onclick={() => openOverlay({ kind: 'help' })}>
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" /><path d="M9.6 9.3a2.5 2.5 0 0 1 4.85.85c0 1.65-2.45 2.2-2.45 3.6" /><path d="M12 17h.01" />
+    </svg>
+  </button>
 {/snippet}
 
 {#if loading || vault === null}
@@ -466,12 +579,13 @@
   <footer class="shortcuts-bar welcome-shortcuts">{@render shortcutsButton()}</footer>
 {:else}
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
-    <Sidebar items={$notes} tags={$tags} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
+    <Sidebar items={$notes} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
       {busy} {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch}
-      onTasks={() => openOverlay({ kind: 'tasks' })} onTag={searchTag} onRename={focusRename}
+      onTasks={() => openOverlay({ kind: 'tasks' })} onRename={focusRename}
       onMove={(title) => openOverlay({ kind: 'move', title })}
       onDelete={(title) => openOverlay({ kind: 'delete', title })} />
     <main class="reading-pane">
+      <NoteTabs tabs={openTabs} {activeTabId} {busy} {modifier} onSelect={activateTab} onClose={closeTab} onNew={newTab} />
       <div class="note-controls">
         <button id="collapse-sidebar" type="button" class="link sidebar-toggle" bind:this={sidebarToggleButton}
           onclick={() => setSidebarCollapsed(!sidebarCollapsed)} aria-label={sidebarToggleLabel}
@@ -511,20 +625,29 @@
             </div>
           </form>
         {/if}
-        {#if $activeNote}
-          {#key $activeNote.title}
-            <form onsubmit={renameNote}>
-              <h1 class="visually-hidden">{$activeNote.title}</h1>
-              <input class="title" aria-label="Título de la nota" bind:this={titleInput} bind:value={draftTitle} readonly={busy}
-                title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
-            </form>
-            {#if metaLine}<p id="note-meta" class="note-meta" hidden={!detailsVisible}>{metaLine}</p>{/if}
-            <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
-              live={editorMode === 'live'} locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
-              onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
-            <Backlinks titles={references} onSelect={selectNote} />
-          {/key}
-        {:else if !creating}
+        {#each openTabs as { id } (id)}
+          {@const selected = activeTabId === id}
+          <div role="tabpanel" id={noteTabId('panel', id)} aria-labelledby={noteTabId('tab', id)} hidden={!selected}>
+            {#if $activeNote && selected}
+              {#key $activeNote.title}
+                <form onsubmit={renameNote}>
+                  <h1 class="visually-hidden">{$activeNote.title}</h1>
+                  <input class="title" aria-label="Título de la nota" bind:this={titleInput} bind:value={draftTitle} readonly={busy}
+                    title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
+                </form>
+                {#if metaLine}<p id="note-meta" class="note-meta" hidden={!detailsVisible}>{metaLine}</p>{/if}
+                <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
+                  live={editorMode === 'live'} locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
+                  onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
+                <Backlinks titles={references} onSelect={selectNote} />
+              {/key}
+            {:else if selected && !creating}
+              <p class="empty">Selecciona una nota o crea una nueva.</p>
+              <button type="button" class="link" disabled={busy} onclick={() => openSearch()}>Buscar nota…</button>
+            {/if}
+          </div>
+        {/each}
+        {#if activeTabId === null && !creating}
           <p class="empty">Selecciona una nota o crea una nueva.</p>
         {/if}
       </div>
@@ -562,11 +685,13 @@
   .shortcuts-bar { display: flex; padding: 0.4rem 0.75rem; }
   .workspace .shortcuts-bar {
     grid-area: 2 / 1; border-inline-end: 1px solid var(--border); background: var(--bg-sidebar);
+    border-block-start: 1px solid var(--border); padding: 0.5rem 0.75rem;
   }
   .sidebar-collapsed .shortcuts-bar { border: 0; background: var(--bg); }
+  .help-button { border-radius: 50%; }
   .welcome-shortcuts { position: fixed; inset-inline-start: 0; inset-block-end: 0; }
-  .help-button { width: 1.95rem; height: 1.95rem; padding: 0; background: var(--bg-input); color: var(--text-muted); }
-  .help-button:hover { background: var(--bg-active); color: var(--text); }
+  .help-button { display: inline-grid; place-items: center; width: 1.95rem; height: 1.95rem; padding: 0; background: transparent; color: var(--text-muted); }
+  .help-button:hover { background: var(--bg-input); color: var(--text); }
   .note-controls {
     display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center;
     gap: 1.25rem; padding: 1.15rem 1.5rem 0; color: var(--text-muted); font-size: 0.9rem;

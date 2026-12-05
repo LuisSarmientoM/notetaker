@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSidebar, expandNoteAncestors } from './sidebar'
+import { buildSidebar, expandNoteAncestors, treeLabel } from './sidebar'
 import type { NoteSummary } from './api'
 
 const note = (title: string, mtime: number, folder = ''): NoteSummary => ({ title, mtime, folder, source: null })
@@ -52,5 +52,19 @@ describe('expandNoteAncestors', () => {
     const expanded = new Set<string>()
     expect(expandNoteAncestors(expanded, 'PLANTILLAS/sub')).toBe(expanded)
     expect(expandNoteAncestors(expanded, '')).toBe(expanded)
+  })
+})
+
+describe('treeLabel', () => {
+  it('drops the parent folder name prefix inside that folder', () => {
+    expect(treeLabel('JDR - Entrega lunes 7 dic', 'JDR')).toBe('Entrega lunes 7 dic')
+    expect(treeLabel('jdr – Pagos de pedido', 'Clientes/JDR')).toBe('Pagos de pedido')
+  })
+
+  it('keeps titles that do not start with the parent folder name', () => {
+    expect(treeLabel('JDR - Avances desde reunión', 'Real')).toBe('JDR - Avances desde reunión')
+    expect(treeLabel('JDR', 'JDR')).toBe('JDR')
+    expect(treeLabel('JDR - ', 'JDR')).toBe('JDR - ')
+    expect(treeLabel('Desde el CLI', '')).toBe('Desde el CLI')
   })
 })
