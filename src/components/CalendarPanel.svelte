@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { api, type TaskHit } from '../lib/api'
+  import { api, type RecurringTasks, type TaskHit } from '../lib/api'
   import { dayTitle, isoDate, monthGrid, monthTitle, moveSelection, parseIso, taskLabel, tasksByDay, weekdays } from '../lib/calendar'
   import { colombianHolidays } from '../lib/holidays'
+  import { expandRecurring, recurringLabel, type RecurringOccurrence } from '../lib/recurring'
 
   let { refreshVersion, busy, onOpenDay, onToggle, onSelect, onClose }: {
     refreshVersion: number
@@ -20,7 +21,10 @@
   let retry = $state(0)
   let toggling = $state(false)
   let toggleError = $state('')
-  let response = $state.raw<{ from: string; version: number; retry: number; hits: TaskHit[] | null }>()
+  let response = $state.raw<{
+    from: string; version: number; retry: number; hits: TaskHit[] | null
+    recurring: RecurringTasks | null; recurringError: string
+  }>()
 
   const view = $derived({ year: parseIso(selected).getFullYear(), month: parseIso(selected).getMonth() })
   const grid = $derived(monthGrid(view.year, view.month))
@@ -33,7 +37,22 @@
   const settled = $derived(response?.from === range.from && response.version === refreshVersion && response.retry === retry
     ? response : undefined)
   const days = $derived(tasksByDay(settled?.hits ?? []))
-  const selectedTasks = $derived(days.get(selected)?.tasks ?? [])
+  const recurringDays = $derived.by(() => {
+    const perDay = new Map<string, RecurringOccurrence[]>()
+    if (settled?.recurring) {
+      const { tasks, completed } = settled.recurring
+      for (const occurrence of expandRecurring(tasks, completed, range.from, range.to)) {
+        const day = perDay.get(occurrence.date)
+        if (day) day.push(occurrence)
+        else perDay.set(occurrence.date, [occurrence])
+      }
+    }
+    return perDay
+  })
+  const selectedTasks = $derived([
+    ...(days.get(selected)?.tasks ?? []).map((task) => ({ task, occurrence: undefined })),
+    ...(recurringDays.get(selected) ?? []).map((occurrence) => ({ task: occurrence.task, occurrence })),
+  ])
   const weeks = $derived(Array.from({ length: grid.length / 7 }, (_, index) => grid.slice(index * 7, index * 7 + 7)))
 
   onMount(() => {
@@ -46,9 +65,16 @@
     const version = refreshVersion
     const attempt = retry
     let current = true
-    void api.listDatedTasks(from, to).then((hits) => hits, () => null).then((hits) => {
-      if (current) response = { from, version, retry: attempt, hits }
-    })
+    void Promise.allSettled([api.listDatedTasks(from, to), api.listRecurringTasks(from, to)])
+      .then(([dated, recurring]) => {
+        if (!current) return
+        response = {
+          from, version, retry: attempt,
+          hits: dated.status === 'fulfilled' ? dated.value : null,
+          recurring: recurring.status === 'fulfilled' ? recurring.value : null,
+          recurringError: recurring.status === 'rejected' ? errorText(recurring.reason) : '',
+        }
+      })
     return () => { current = false }
   })
 
@@ -79,22 +105,31 @@
   }
 
   function dayLabel(iso: string) {
-    const day = days.get(iso)
-    const tasks = day ? `, ${day.tasks.length} ${day.tasks.length === 1 ? 'tarea' : 'tareas'}` : ''
+    const count = (days.get(iso)?.tasks.length ?? 0) + (recurringDays.get(iso)?.length ?? 0)
+    const tasks = count ? `, ${count} ${count === 1 ? 'tarea' : 'tareas'}` : ''
     const names = holidays.get(iso)
     return `${dayTitle(iso)}${iso === today ? ', hoy' : ''}${tasks}${names ? `, festivo: ${names.join(' y ')}` : ''}`
   }
 
-  async function toggle(task: TaskHit, checkbox: HTMLInputElement) {
+  function errorText(problem: unknown) {
+    return problem instanceof Error ? problem.message : String(problem)
+  }
+
+  async function toggle(task: TaskHit, checkbox: HTMLInputElement, occurrence?: RecurringOccurrence) {
     const done = checkbox.checked
-    checkbox.checked = task.done
+    checkbox.checked = occurrence?.done ?? task.done
     if (toggling || busy) return
     toggling = true
     toggleError = ''
     try {
-      await onToggle(task, done)
+      if (occurrence) {
+        await api.setRecurringDone(occurrence.date, task.title, task.text, done)
+        retry += 1
+      } else {
+        await onToggle(task, done)
+      }
     } catch (problem) {
-      toggleError = problem instanceof Error ? problem.message : String(problem)
+      toggleError = errorText(problem)
       retry += 1
     } finally {
       toggling = false
@@ -120,12 +155,15 @@
           <div class="row" role="row">
             {#each week as cell (cell.iso)}
               {@const day = days.get(cell.iso)}
+              {@const recurring = recurringDays.get(cell.iso)}
               <button type="button" role="gridcell" class="day" class:outside={!cell.inMonth} class:today={cell.iso === today}
                 class:holiday={holidays.has(cell.iso)} aria-selected={cell.iso === selected} tabindex={cell.iso === selected ? 0 : -1}
                 aria-current={cell.iso === today ? 'date' : undefined} aria-label={dayLabel(cell.iso)}
                 onclick={() => select(cell.iso)} ondblclick={() => { if (!busy) onOpenDay(cell.iso) }}>
                 {cell.day}
-                {#if day}<span class="dot" class:all-done={day.pending === 0} aria-hidden="true"></span>{/if}
+                {#if day || recurring}
+                  <span class="dot" class:all-done={!day?.pending && !recurring?.some((entry) => !entry.done)} aria-hidden="true"></span>
+                {/if}
               </button>
             {/each}
           </div>
@@ -143,19 +181,21 @@
         <button type="button" class="close" onclick={onClose}>Cerrar</button>
       </div>
       <button type="button" class="open-day" disabled={busy} onclick={() => onOpenDay(selected)}>Abrir nota del día</button>
-      {#if toggleError}<p class="error" role="alert">{toggleError}</p>{/if}
+      {#if toggleError || settled?.recurringError}<p class="error" role="alert">{toggleError || settled?.recurringError}</p>{/if}
       <ul aria-busy={!settled || toggling}>
-        {#each selectedTasks as task (`${task.title}:${task.line}`)}
+        {#each selectedTasks as { task, occurrence } (`${task.title}:${task.line}`)}
+          {@const label = occurrence ? recurringLabel(task.text) : taskLabel(task.text)}
           <li>
-            <input type="checkbox" checked={task.done} disabled={busy || toggling}
-              aria-label={`Hecha: ${task.text}`} onchange={(event) => void toggle(task, event.currentTarget)} />
+            <input type="checkbox" checked={occurrence?.done ?? task.done} disabled={busy || toggling}
+              aria-label={occurrence ? `Hecha (recurrente): ${label || task.title}` : `Hecha: ${task.text}`}
+              onchange={(event) => void toggle(task, event.currentTarget, occurrence)} />
             <button type="button" class="task" disabled={busy || toggling} onclick={() => onSelect(task)}>
-              {taskLabel(task.text)}<span>{task.title}</span>
+              {occurrence ? '↻ ' : ''}{label}<span>{task.title}</span>
             </button>
           </li>
         {/each}
       </ul>
-      {#if selectedTasks.length === 0}
+      {#if !settled || settled.hits === null || (settled.recurring && selectedTasks.length === 0)}
         <p class="status" role="status">
           {!settled ? 'Cargando tareas…' : settled.hits === null ? 'No se pudieron cargar las tareas.' : 'Sin tareas para este día'}
         </p>
@@ -186,7 +226,7 @@
   .day.outside { color: var(--text-muted); opacity: 0.55; }
   .day.today { color: var(--accent); font-weight: 700; }
   .day.holiday { color: var(--error); }
-  .day[aria-selected="true"] { background: var(--accent); color: var(--bg); font-weight: 700; opacity: 1; }
+  .day[aria-selected="true"], .day[aria-selected="true"]:hover:not(:disabled) { background: var(--accent); color: var(--bg); font-weight: 700; opacity: 1; }
   .day:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
   .dot { position: absolute; inset-inline-start: 50%; inset-block-end: 0.25rem; width: 0.3rem; height: 0.3rem; margin-inline-start: -0.15rem; border-radius: 50%; background: var(--accent); }
   .dot.all-done { background: var(--text-muted); }

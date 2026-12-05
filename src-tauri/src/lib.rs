@@ -5,6 +5,7 @@ pub mod daily;
 pub mod index;
 pub mod meta;
 pub mod parser;
+pub mod recurring;
 #[cfg(target_os = "macos")]
 mod tab_menu;
 pub mod tasks;
@@ -49,6 +50,8 @@ pub fn run() {
             commands::list_templates,
             commands::list_tasks,
             commands::list_dated_tasks,
+            commands::list_recurring_tasks,
+            commands::set_recurring_done,
             commands::set_task,
             commands::open_daily,
             commands::save_attachment,

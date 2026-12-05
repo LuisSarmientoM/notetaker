@@ -21,7 +21,7 @@ describe('groupTasks', () => {
 
   it('preserves first note appearance and task order, grouping by note rather than folder', () => {
     const task = (title: string, line: number, done = false): TaskHit =>
-      ({ title, folder: 'Diario', line, body_line: line - 3, done, text: `Tarea ${line}`, due: null })
+      ({ title, folder: 'Diario', line, body_line: line - 3, done, text: `Tarea ${line}`, due: null, repeat: null })
     const first = task('Zeta', 9)
     const other = task('Alfa', 4)
     const last = task('Zeta', 6, true)

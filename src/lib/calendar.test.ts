@@ -63,7 +63,7 @@ describe('task label', () => {
 
 describe('tasks by day', () => {
   const hit = (due: string | null, done: boolean): TaskHit =>
-    ({ title: 'N', folder: '', line: 1, body_line: 1, done, text: 't', due })
+    ({ title: 'N', folder: '', line: 1, body_line: 1, done, text: 't', due, repeat: null })
 
   it('groups dated tasks and counts pending ones', () => {
     const days = tasksByDay([hit('2026-12-05', false), hit('2026-12-05', true), hit('2026-12-06', true), hit(null, false)])

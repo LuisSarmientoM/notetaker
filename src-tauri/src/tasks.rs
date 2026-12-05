@@ -16,6 +16,8 @@ static TASK: LazyLock<Regex> =
 
 /// An explicit due date: `@YYYY-MM-DD` at the end of the text, alone or after whitespace.
 static DUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)@(\d{4}-\d{2}-\d{2})\s*$").unwrap());
+static REPEAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|\s)@cada").unwrap());
+static WEEKDAY_SEPARATOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*,\s*|\s+y\s+").unwrap());
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TaskLine {
@@ -25,12 +27,51 @@ pub struct TaskLine {
     pub text: String,
     /// ISO date from a trailing `@YYYY-MM-DD`; `None` when absent or not a real date.
     pub due: Option<String>,
+    /// Normalized recurrence: `dia`, `semana:1,4`, or `mes:15`.
+    pub repeat: Option<String>,
 }
 
 /// The task's due date, if its text ends with a valid `@YYYY-MM-DD`.
 pub fn due_date(text: &str) -> Option<String> {
     let date = DUE.captures(text)?.get(1)?.as_str();
     crate::daily::parse_iso_date(date).map(|_| date.to_owned())
+}
+
+/// The task's normalized rule, if its text ends with a valid recurrence.
+fn repeat_rule(text: &str) -> Option<String> {
+    let raw = REPEAT.find_iter(text).map(|marker| &text[marker.end()..])
+        .filter(|tail| tail.starts_with(char::is_whitespace)).last()?;
+    let rule: String = raw.trim().chars()
+        .flat_map(char::to_lowercase)
+        .filter_map(|ch| Some(match ch {
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u',
+            '\u{301}' => return None, // decomposed acute accent
+            _ => ch,
+        }))
+        .collect();
+    if rule == "dia" {
+        return Some(rule);
+    }
+    if let Some((kind, day)) = rule.split_once(char::is_whitespace)
+        && kind == "mes"
+    {
+        let day = day.trim_start();
+        if day.bytes().all(|byte| byte.is_ascii_digit()) {
+            let day: u8 = day.parse().ok()?;
+            if (1..=31).contains(&day) {
+                return Some(format!("mes:{day}"));
+            }
+        }
+        return None;
+    }
+    let weekdays = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"];
+    let mut days = [false; 7];
+    for name in WEEKDAY_SEPARATOR.split(&rule) {
+        days[weekdays.iter().position(|&day| day == name)?] = true;
+    }
+    let numbers: Vec<_> = days.iter().enumerate().filter(|&(_, present)| *present)
+        .map(|(index, _)| (index + 1).to_string()).collect();
+    Some(format!("semana:{}", numbers.join(",")))
 }
 
 /// Number of lines taken by the frontmatter block (0 without one).
@@ -74,7 +115,8 @@ pub fn extract(markdown: &str) -> Vec<TaskLine> {
         }
         if let Some((done, text, _)) = parse(line) {
             let due = due_date(&text);
-            tasks.push(TaskLine { line: offset + index + 1, body_line: index + 1, done, text, due });
+            let repeat = repeat_rule(&text);
+            tasks.push(TaskLine { line: offset + index + 1, body_line: index + 1, done, text, due, repeat });
         }
     }
     tasks

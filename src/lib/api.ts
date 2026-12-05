@@ -7,7 +7,9 @@ export type NoteMeta = { source: string | null; created: string | null; updated:
 export type NoteDoc = { title: string; folder: string; body: string; meta: NoteMeta }
 export type SearchResult = { title: string; snippet: string }
 /** `line` counts from the start of the file; `body_line` counts from the start of the editor body. */
-export type TaskHit = { title: string; folder: string; line: number; body_line: number; done: boolean; text: string; due: string | null }
+export type TaskHit = { title: string; folder: string; line: number; body_line: number; done: boolean; text: string; due: string | null; repeat: string | null }
+export type RecurringCompletion = { date: string; title: string; text: string }
+export type RecurringTasks = { tasks: TaskHit[]; completed: RecurringCompletion[] }
 export type TagSummary = { tag: string; count: number }
 export type VaultChange = { changed: string[]; removed: string[] }
 
@@ -33,6 +35,9 @@ export const api = {
   listTasks: (query: string) => invoke<TaskHit[]>('list_tasks', { query }),
   /** Done and pending tasks due between `from` and `to` (inclusive `YYYY-MM-DD`). */
   listDatedTasks: (from: string, to: string) => invoke<TaskHit[]>('list_dated_tasks', { from, to }),
+  listRecurringTasks: (from: string, to: string) => invoke<RecurringTasks>('list_recurring_tasks', { from, to }),
+  setRecurringDone: (date: string, title: string, text: string, done: boolean) =>
+    invoke<void>('set_recurring_done', { date, title, text, done }),
   setTask: (title: string, line: number, text: string, done: boolean) =>
     invoke<void>('set_task', { title, line, text, done }),
   listTags: () => invoke<TagSummary[]>('list_tags'),

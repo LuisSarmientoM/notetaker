@@ -1,7 +1,7 @@
 use crate::index::{Index, NoteSummary, SearchHit, TagCount, TaskHit};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
-use crate::{config, meta, tasks, template, trash};
+use crate::{config, meta, recurring, tasks, template, trash};
 use chrono::Local;
 use serde::Serialize;
 use notify::RecommendedWatcher;
@@ -205,6 +205,18 @@ pub(crate) fn list_tasks(state: State<'_, Backend>, query: String) -> Result<Vec
 #[tauri::command]
 pub(crate) fn list_dated_tasks(state: State<'_, Backend>, from: String, to: String) -> Result<Vec<TaskHit>, String> {
     state.with_vault(|active| active.index.dated_tasks(&from, &to).map_err(message))
+}
+
+/// Pending recurring lines and their recorded completions in the given range.
+#[tauri::command]
+pub(crate) fn list_recurring_tasks(state: State<'_, Backend>, from: String, to: String) -> Result<recurring::Listing, String> {
+    state.with_vault(|active| recurring::list(&active.index, &active.vault, &from, &to).map_err(message))
+}
+
+/// Sets the completion of one recurring occurrence without editing the note.
+#[tauri::command]
+pub(crate) fn set_recurring_done(state: State<'_, Backend>, date: String, title: String, text: String, done: bool) -> Result<(), String> {
+    state.with_vault(|active| recurring::set_done(&active.vault, &date, &title, &text, done).map_err(message))
 }
 
 /// Checks or unchecks file line `line` if it still reads `text`; otherwise fails

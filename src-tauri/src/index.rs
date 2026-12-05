@@ -15,7 +15,8 @@ const NOT_TEMPLATE: &str = "notes.folder_key != 'plantillas' AND instr(notes.fol
 // 5: notes in Plantillas/ are stored without tags or full-text rows.
 // 6: tasks table. `open_checked` writes this version after creating SCHEMA.
 // 7: tasks.due (trailing `@YYYY-MM-DD`) for the calendar.
-const SCHEMA_VERSION: i64 = 7;
+// 8: tasks.repeat (trailing `@cada …`) for recurring calendar tasks.
+const SCHEMA_VERSION: i64 = 8;
 const SCHEMA: &str = "
 CREATE TABLE notes (
   id     INTEGER PRIMARY KEY,
@@ -45,6 +46,7 @@ CREATE TABLE tasks (
   done      INTEGER NOT NULL,
   text      TEXT NOT NULL,
   due       TEXT,
+  repeat    TEXT,
   PRIMARY KEY (note_id, line)
 );
 CREATE INDEX tasks_due ON tasks(due) WHERE due IS NOT NULL;
@@ -128,9 +130,11 @@ pub struct TaskHit {
     pub text: String,
     /// ISO due date from a trailing `@YYYY-MM-DD`.
     pub due: Option<String>,
+    /// Normalized recurring rule, if present.
+    pub repeat: Option<String>,
 }
 
-const TASK_COLUMNS: &str = "notes.title, notes.path, tasks.line, tasks.body_line, tasks.done, tasks.text, tasks.due";
+const TASK_COLUMNS: &str = "notes.title, notes.path, tasks.line, tasks.body_line, tasks.done, tasks.text, tasks.due, tasks.repeat";
 
 fn task_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskHit> {
     let path: String = row.get(1)?;
@@ -142,6 +146,7 @@ fn task_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskHit> {
         done: row.get(4)?,
         text: row.get(5)?,
         due: row.get(6)?,
+        repeat: row.get(7)?,
     })
 }
 
@@ -267,8 +272,8 @@ impl Index {
             tx.execute("INSERT INTO notes_fts(rowid, title, body) VALUES (?1, ?2, ?3)", params![id, title, body])?;
             for task in tasks::extract(&content) {
                 tx.execute(
-                    "INSERT INTO tasks(note_id, line, body_line, done, text, due) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![id, task.line as i64, task.body_line as i64, task.done, task.text, task.due],
+                    "INSERT INTO tasks(note_id, line, body_line, done, text, due, repeat) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![id, task.line as i64, task.body_line as i64, task.done, task.text, task.due, task.repeat],
                 )?;
             }
         }
@@ -388,6 +393,17 @@ impl Index {
         );
         let mut stmt = self.conn.prepare(&sql)?;
         Ok(stmt.query_map(params![from, to], task_hit)?.collect::<Result<_, _>>()?)
+    }
+    /// Pending recurring lines; templates are excluded when tasks are indexed.
+    pub(crate) fn recurring_tasks(&self) -> Result<Vec<TaskHit>, Error> {
+        let sql = format!(
+            "SELECT {TASK_COLUMNS}
+             FROM tasks JOIN notes ON notes.id = tasks.note_id
+             WHERE tasks.repeat IS NOT NULL AND tasks.done = 0
+             ORDER BY notes.title COLLATE NOCASE, tasks.line",
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        Ok(stmt.query_map([], task_hit)?.collect::<Result<_, _>>()?)
     }
 }
 
