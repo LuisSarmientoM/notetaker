@@ -75,7 +75,7 @@ Errors are printed as `error: ...` on stderr with exit code 1. Notes written by 
 
 ### Terminal UI
 
-`notes tui` opens a read-only browser: the note list on the left and the selected note on the right (frontmatter hidden). It needs an interactive terminal.
+`notes tui` opens a read-only browser: the note list on the left and the selected note on the right, with Markdown styled (headings, lists, tasks, quotes, code, links, `[[wikilinks]]` and `#tags`) and frontmatter hidden. It needs an interactive terminal.
 
 | Key | Action |
 |---|---|

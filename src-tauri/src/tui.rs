@@ -4,6 +4,8 @@
 //! terminal, so tests drive it directly and render into a `TestBackend`.
 //! `run` owns the real terminal loop.
 
+pub mod markdown;
+
 use crate::daily::daily_location;
 use crate::index::Index;
 use crate::meta;
@@ -46,7 +48,8 @@ pub struct App {
     /// Text being typed in the search bar.
     input: String,
     focus: Focus,
-    preview: String,
+    /// Selected note body without frontmatter, styled as Markdown.
+    preview: Text<'static>,
     scroll: u16,
     /// Inner preview size `(width, height)` from the last render; scroll limits
     /// count wrapped rows, which depend on it.
@@ -65,7 +68,7 @@ impl App {
             query: String::new(),
             input: String::new(),
             focus: Focus::List,
-            preview: String::new(),
+            preview: Text::default(),
             scroll: 0,
             viewport: Cell::new((0, 0)),
             status: None,
@@ -196,10 +199,10 @@ impl App {
     fn load_preview(&mut self) {
         self.scroll = 0;
         self.preview = match self.selected_title() {
-            None => String::new(),
+            None => Text::default(),
             Some(title) => match self.vault.read(title) {
-                Ok(content) => meta::split(&content).1.to_owned(),
-                Err(err) => format!("Could not read note: {err}"),
+                Ok(content) => markdown::render(meta::split(&content).1),
+                Err(err) => Text::raw(format!("Could not read note: {err}")),
             },
         };
     }
@@ -219,7 +222,7 @@ impl App {
     /// Before the first render the pane size is unknown, so source lines are used.
     fn max_scroll(&self) -> u16 {
         let rows = match self.viewport.get() {
-            (0, _) | (_, 0) => self.preview.lines().count().saturating_sub(1),
+            (0, _) | (_, 0) => self.preview.lines.len().saturating_sub(1),
             (width, height) => Paragraph::new(self.preview.clone())
                 .wrap(Wrap { trim: false })
                 .line_count(width)

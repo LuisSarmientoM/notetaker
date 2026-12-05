@@ -274,3 +274,12 @@ fn preview_can_scroll_to_the_end_of_a_wrapped_single_line() {
     assert!(shown.contains("WRAPPED_END"), "{shown}");
     assert!(!shown.contains("START"), "{shown}");
 }
+
+#[test]
+fn preview_renders_markdown() {
+    let env = Env::new(&[("Nota", "# Título\n- [ ] pendiente\nver [[Otra]]")]);
+    let shown = screen(&env.app());
+    assert!(shown.contains("Título") && !shown.contains("# Título"), "{shown}");
+    assert!(shown.contains("☐ pendiente"), "{shown}");
+    assert!(shown.contains("ver Otra") && !shown.contains("[[Otra]]"), "{shown}");
+}
