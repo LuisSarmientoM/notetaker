@@ -1,28 +1,29 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { noteTabId } from '../lib/noteTabs'
-  import { titleKey } from '../lib/stores'
+  import { noteTabId, type NoteTab } from '../lib/noteTabs'
+  import { formatShortcut, generalShortcuts, type ShortcutModifier } from '../lib/shortcuts'
 
-  let { tabs, activeTitle, busy, onSelect, onClose, onLastClose }: {
-    tabs: string[]
-    activeTitle: string | null
+  let { tabs, activeTabId, busy, modifier, onSelect, onClose, onNew }: {
+    tabs: NoteTab[]
+    activeTabId: number | null
     busy: boolean
-    onSelect: (title: string) => void
-    onClose: (title: string) => Promise<void>
-    onLastClose: () => void
+    modifier: ShortcutModifier
+    onSelect: (id: number) => void
+    onClose: (id: number) => Promise<void>
+    onNew: () => void
   } = $props()
 
-  const selectedKey = $derived(activeTitle === null ? null : titleKey(activeTitle))
   let strip = $state<HTMLDivElement>()
+  const newTabHint = $derived(`Nueva pestaña (${formatShortcut(generalShortcuts.newTab.key, modifier)})`)
 
-  function tabButton(title: string) {
-    return document.getElementById(noteTabId('tab', title))
+  function tabButton(id: number) {
+    return document.getElementById(noteTabId('tab', id))
   }
 
-  // Reveal a tab opened from the sidebar without scrolling the editor vertically.
+  // Reveal the active tab without scrolling the editor vertically.
   $effect(() => {
-    if (!strip || activeTitle === null) return
-    const chip = tabButton(activeTitle)?.parentElement
+    if (!strip || activeTabId === null) return
+    const chip = tabButton(activeTabId)?.parentElement
     if (!chip) return
     const visible = strip.getBoundingClientRect()
     const bounds = chip.getBoundingClientRect()
@@ -30,18 +31,18 @@
     else if (bounds.right > visible.right) strip.scrollLeft += bounds.right - visible.right
   })
 
-  async function close(title: string, index: number) {
+  async function close(id: number, index: number) {
     if (busy) return
-    const wasSelected = selectedKey === titleKey(title)
-    await onClose(title)
+    const wasSelected = activeTabId === id
+    await onClose(id)
+    if (wasSelected) return // The same parent handler restores focus after Cmd+W.
     await tick()
-    if (tabs.some((tab) => titleKey(tab) === titleKey(title))) return
-    const next = (wasSelected ? activeTitle : null) ?? tabs[Math.min(index, tabs.length - 1)]
-    if (next === undefined) onLastClose()
-    else tabButton(next)?.focus()
+    if (tabs.some((tab) => tab.id === id)) return
+    const next = tabs[Math.min(index, tabs.length - 1)]
+    if (next) tabButton(next.id)?.focus()
   }
 
-  function tabKey(event: KeyboardEvent, title: string, index: number) {
+  function tabKey(event: KeyboardEvent, id: number, index: number) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     let next: number
     switch (event.key) {
@@ -51,35 +52,43 @@
       case 'End': next = tabs.length - 1; break
       case 'Delete':
         event.preventDefault()
-        void close(title, index)
+        void close(id, index)
         return
       default: return
     }
     event.preventDefault()
-    tabButton(tabs[next])?.focus()
+    tabButton(tabs[next].id)?.focus()
   }
 </script>
 
-<div class="tabs" role="tablist" aria-label="Notas abiertas" bind:this={strip}>
-  {#each tabs as title, index (titleKey(title))}
-    {@const selected = titleKey(title) === selectedKey}
-    <div class="chip" class:selected role="presentation">
-      <button type="button" role="tab" id={noteTabId('tab', title)} aria-controls={noteTabId('panel', title)}
-        aria-selected={selected} aria-disabled={busy} tabindex={selected || (selectedKey === null && index === 0) ? 0 : -1}
-        title={title} onclick={() => { if (!busy) onSelect(title) }} onkeydown={(event) => tabKey(event, title, index)}>
-        {title}
-      </button>
-      <button type="button" class="close" tabindex="-1" aria-disabled={busy} aria-label={`Cerrar pestaña: ${title}`}
-        title={`Cerrar pestaña: ${title}`} onclick={() => { void close(title, index) }}>×</button>
+<div class="bar">
+  {#if tabs.length}
+    <div class="tabs" role="tablist" aria-label="Notas abiertas" bind:this={strip}>
+      {#each tabs as { id, title }, index (id)}
+        {@const label = title ?? 'Sin nota'}
+        {@const selected = id === activeTabId}
+        <div class="chip" class:selected role="presentation">
+          <button type="button" role="tab" id={noteTabId('tab', id)} aria-controls={noteTabId('panel', id)}
+            aria-selected={selected} aria-disabled={busy} tabindex={selected || (activeTabId === null && index === 0) ? 0 : -1}
+            title={label} onclick={() => { if (!busy) onSelect(id) }} onkeydown={(event) => tabKey(event, id, index)}>
+            {label}
+          </button>
+          <button type="button" class="close" tabindex="-1" aria-disabled={busy} aria-label={`Cerrar pestaña: ${label}`}
+            title={`Cerrar pestaña: ${label}`} onclick={() => { void close(id, index) }}>×</button>
+        </div>
+      {/each}
     </div>
-  {/each}
+  {/if}
+  <button type="button" id="new-note-tab" class="add" aria-disabled={busy} aria-label="Nueva pestaña"
+    title={newTabHint} onclick={() => { if (!busy) onNew() }}>+</button>
 </div>
 
 <style>
-  .tabs {
-    position: sticky; top: 0; z-index: 1; display: flex; gap: 0.25rem; overflow-x: auto;
+  .bar {
+    position: sticky; top: 0; z-index: 1; display: flex; align-items: flex-start; gap: 0.25rem;
     padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--bg);
   }
+  .tabs { display: flex; min-width: 0; gap: 0.25rem; overflow-x: auto; }
   .chip {
     display: flex; flex: 0 0 auto; min-width: 0; max-width: min(15rem, 70%);
     border: 1px solid var(--border); border-radius: 0.4rem; color: var(--text-muted);
@@ -93,4 +102,5 @@
     text-overflow: ellipsis; white-space: nowrap; text-align: start;
   }
   .close { flex: 0 0 auto; min-width: 1.65rem; min-height: 1.65rem; padding: 0 0.3rem; }
+  .add { flex: 0 0 auto; width: 1.9rem; height: 1.9rem; border-radius: 0.4rem; color: var(--accent); font-size: 1.15rem; }
 </style>

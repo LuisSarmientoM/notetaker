@@ -37,4 +37,6 @@ export const api = {
   backlinks: (title: string) => invoke<string[]>('backlinks', { title }),
   onVaultChange: (handler: (change: VaultChange) => void) =>
     listen<VaultChange>('vault-changed', ({ payload }) => handler(payload)),
+  onTabShortcut: (handler: (action: 'new-tab' | 'close-tab') => void) =>
+    listen<'new-tab' | 'close-tab'>('tab-shortcut', ({ payload }) => handler(payload)),
 }

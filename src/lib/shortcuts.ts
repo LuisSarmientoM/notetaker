@@ -8,6 +8,8 @@ export const generalShortcuts = {
   sidebar: { key: 'b', description: 'Mostrar u ocultar la barra lateral' },
   daily: { key: 'd', description: 'Nota del día' },
   tasks: { key: 't', description: 'Tareas' },
+  newTab: { key: 'Shift+T', description: 'Nueva pestaña' },
+  closeTab: { key: 'w', description: 'Cerrar la pestaña activa' },
   help: { key: '?', description: 'Atajos de teclado' },
 } as const
 
@@ -47,13 +49,16 @@ export function shortcutModifier(platform: string, userAgent: string): ShortcutM
 }
 
 export function formatShortcut(key: string, modifier: ShortcutModifier): string {
-  return `${modifier === '⌘' ? '⌘' : 'Ctrl+'}${key.toUpperCase()}`
+  const shifted = key.startsWith('Shift+')
+  const symbol = (shifted ? key.slice(6) : key).toUpperCase()
+  const prefix = modifier === '⌘' ? (shifted ? '⌘⇧' : '⌘') : (shifted ? 'Ctrl+Shift+' : 'Ctrl+')
+  return `${prefix}${symbol}`
 }
 
 export function shortcutForEvent(event: ShortcutEvent): GlobalAction | undefined {
   if (!(event.metaKey || event.ctrlKey) || event.altKey) return
   const key = event.key.toLowerCase()
   if (key === generalShortcuts.help.key || (key === '/' && event.shiftKey)) return 'help'
-  if (event.shiftKey) return
-  return globalActions.find((action) => generalShortcuts[action].key === key)
+  const combination = event.shiftKey ? `shift+${key}` : key
+  return globalActions.find((action) => generalShortcuts[action].key.toLowerCase() === combination)
 }
