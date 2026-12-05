@@ -61,6 +61,7 @@ cargo install --path src-tauri --bin notes
 | `notes delete "<title>"` | Move a note to the trash |
 | `notes daily` / `notes daily append` | Print today's daily-note title / append stdin to it |
 | `notes tasks "<query>"` / `notes done "<title>" <line>` | List tasks / check one |
+| `notes tui` | Browse, search and read notes in the terminal (read-only) |
 
 Content is always read from stdin:
 
@@ -71,6 +72,21 @@ EOF
 ```
 
 Errors are printed as `error: ...` on stderr with exit code 1. Notes written by the CLI are marked `source: agent`.
+
+### Terminal UI
+
+`notes tui` opens a read-only browser: the note list on the left and the selected note on the right (frontmatter hidden). It needs an interactive terminal.
+
+| Key | Action |
+|---|---|
+| `j` / `k`, arrows | Move in the list, or scroll the note |
+| `g` / `G` | First / last note, or top / bottom of the note |
+| `Enter`, `l` | Focus the note to scroll it; `Esc` or `h` goes back |
+| `Space` / `b` | Page down / up in the note |
+| `/` | Search with the same filters as `notes search`; `Enter` applies, `Esc` cancels |
+| `Esc` | Clear the search and list every note again |
+| `d` | Jump to today's daily note |
+| `q`, `Ctrl+C` | Quit |
 
 `skills/notes/SKILL.md` is a ready-made skill that teaches a local agent to use the CLI.
 
