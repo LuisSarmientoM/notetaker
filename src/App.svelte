@@ -10,6 +10,7 @@
   import Backlinks from './components/Backlinks.svelte'
   import ConfirmDialog from './components/ConfirmDialog.svelte'
   import MoveDialog from './components/MoveDialog.svelte'
+  import NoteTabs from './components/NoteTabs.svelte'
   import { api } from './lib/api'
   import type { NoteDoc, TaskHit } from './lib/api'
   import { parseEditorMode } from './lib/livePreview'
@@ -17,6 +18,7 @@
   import { formatShortcut, generalShortcuts, shortcutForEvent, shortcutModifier } from './lib/shortcuts'
   import { activeNote, notes, tags, titleKey } from './lib/stores'
   import { folderAncestors } from './lib/tree'
+  import { closeNoteTab, noteTabId, openNoteTab, renameNoteTab } from './lib/noteTabs'
 
   let vault = $state<string | null>(null)
   let loading = $state(true)
@@ -49,6 +51,7 @@
   let titleInput = $state<HTMLInputElement>()
   let refreshVersion = $state(0)
   let references = $state<string[]>([])
+  let openTabs = $state<string[]>([])
 
   const activeTitle = $derived($activeNote?.title ?? null)
   const knownTitles = $derived(new Set($notes.map(({ title }) => titleKey(title))))
@@ -225,9 +228,48 @@
   }
 
   function setActive(doc: NoteDoc) {
+    openTabs = openNoteTab(openTabs, doc.title)
     references = []
+    focusLine = null
     draftTitle = doc.title
     activeNote.set({ title: doc.title, folder: doc.folder, meta: doc.meta, content: doc.body, savedContent: doc.body })
+  }
+
+  function isActiveTab(title: string) {
+    return activeTitle !== null && titleKey(activeTitle) === titleKey(title)
+  }
+
+  // A tab is only navigation state. Drop it without writing or deleting a file.
+  async function removeTab(title: string) {
+    const before = openTabs
+    const { remaining, neighbor } = closeNoteTab(before, title)
+    openTabs = remaining
+    if (!isActiveTab(title)) return
+    activeNote.set(null)
+    if (neighbor === null) return
+    try {
+      setActive(await api.readNote(neighbor))
+    } catch (problem) {
+      // The neighbor might have been removed outside the app while it was inactive.
+      const current = await api.listNotes().catch(() => undefined)
+      if (!current) throw problem
+      const available = new Set(current.map(({ title }) => titleKey(title)))
+      if (available.has(titleKey(neighbor))) throw problem
+      const valid = before.filter((tab) => titleKey(tab) === titleKey(title) || available.has(titleKey(tab)))
+      const next = closeNoteTab(valid, title)
+      openTabs = next.remaining
+      if (next.neighbor !== null) setActive(await api.readNote(next.neighbor))
+    }
+  }
+
+  function closeTab(title: string) {
+    if (busy) return Promise.resolve()
+    // Closing an inactive tab must not invalidate a watcher read of the active note.
+    if (!isActiveTab(title)) return removeTab(title)
+    return runAction(async () => {
+      await flushSave()
+      await removeTab(title)
+    })
   }
 
   function selectNote(target: string | (() => Promise<string>), createMissing = false) {
@@ -294,12 +336,15 @@
 
   function relocateNote(title: string, destination: string) {
     return runAction(async () => {
-      const wasActive = activeTitle !== null && titleKey(activeTitle) === titleKey(title)
       await flushSave()
       const renamed = await api.renameNote(title, destination)
+      openTabs = renameNoteTab(openTabs, title, renamed)
       refresh()
-      // The backend may have rewritten references in the renamed note itself.
-      if (wasActive) setActive(await api.readNote(renamed))
+      if (isActiveTab(title)) {
+        // Reopen the renamed tab from disk; the backend may have rewritten links in its body.
+        activeNote.set(null)
+        setActive(await api.readNote(renamed))
+      }
     })
   }
 
@@ -325,8 +370,8 @@
     void runAction(async () => {
       await flushSave()
       await api.deleteNote(title)
-      if (activeTitle !== null && titleKey(activeTitle) === titleKey(title)) activeNote.set(null)
       refresh()
+      await removeTab(title)
     })
   }
 
@@ -418,7 +463,7 @@
       const list = await api.listNotes().catch(() => undefined)
       if (!stillCurrent()) return
       if (list && !list.some(({ title }) => titleKey(title) === titleKey(note.title))) {
-        activeNote.set(null)
+        await closeTab(note.title)
       } else {
         showError(problem)
       }
@@ -472,6 +517,10 @@
       onMove={(title) => openOverlay({ kind: 'move', title })}
       onDelete={(title) => openOverlay({ kind: 'delete', title })} />
     <main class="reading-pane">
+      {#if openTabs.length}
+        <NoteTabs tabs={openTabs} {activeTitle} {busy} onSelect={selectNote} onClose={closeTab}
+          onLastClose={() => sidebarToggleButton?.focus()} />
+      {/if}
       <div class="note-controls">
         <button id="collapse-sidebar" type="button" class="link sidebar-toggle" bind:this={sidebarToggleButton}
           onclick={() => setSidebarCollapsed(!sidebarCollapsed)} aria-label={sidebarToggleLabel}
@@ -511,20 +560,26 @@
             </div>
           </form>
         {/if}
-        {#if $activeNote}
-          {#key $activeNote.title}
-            <form onsubmit={renameNote}>
-              <h1 class="visually-hidden">{$activeNote.title}</h1>
-              <input class="title" aria-label="Título de la nota" bind:this={titleInput} bind:value={draftTitle} readonly={busy}
-                title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
-            </form>
-            {#if metaLine}<p id="note-meta" class="note-meta" hidden={!detailsVisible}>{metaLine}</p>{/if}
-            <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
-              live={editorMode === 'live'} locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
-              onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
-            <Backlinks titles={references} onSelect={selectNote} />
-          {/key}
-        {:else if !creating}
+        {#each openTabs as title (titleKey(title))}
+          {@const selected = $activeNote !== null && titleKey($activeNote.title) === titleKey(title)}
+          <div role="tabpanel" id={noteTabId('panel', title)} aria-labelledby={noteTabId('tab', title)} hidden={!selected}>
+            {#if $activeNote && selected}
+              {#key $activeNote.title}
+                <form onsubmit={renameNote}>
+                  <h1 class="visually-hidden">{$activeNote.title}</h1>
+                  <input class="title" aria-label="Título de la nota" bind:this={titleInput} bind:value={draftTitle} readonly={busy}
+                    title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
+                </form>
+                {#if metaLine}<p id="note-meta" class="note-meta" hidden={!detailsVisible}>{metaLine}</p>{/if}
+                <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
+                  live={editorMode === 'live'} locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
+                  onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
+                <Backlinks titles={references} onSelect={selectNote} />
+              {/key}
+            {/if}
+          </div>
+        {/each}
+        {#if !$activeNote && !creating}
           <p class="empty">Selecciona una nota o crea una nueva.</p>
         {/if}
       </div>

@@ -25,6 +25,14 @@ export const shortcutGroups = [
     ],
   },
   {
+    title: 'Pestañas de notas', modified: false, shortcuts: [
+      { key: '←/→', description: 'Mover el foco entre las pestañas' },
+      { key: 'Inicio/Fin', description: 'Enfocar la primera o la última pestaña' },
+      { key: 'Enter/Espacio', description: 'Activar la pestaña enfocada' },
+      { key: 'Supr', description: 'Cerrar la pestaña enfocada' },
+    ],
+  },
+  {
     title: 'Búsqueda', modified: false, shortcuts: [
       { key: '↑/↓', description: 'Moverse por los resultados' },
       { key: 'Enter', description: 'Abrir el resultado' },
