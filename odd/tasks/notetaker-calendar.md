@@ -18,7 +18,7 @@ Own Svelte component (not Cally) so it can grow; the user plans more additions l
 ## Tasks
 
 - T1 — S3, S4 backend: `open_daily` for an arbitrary date, `@date` parsing in task index, query of dated tasks by month. Route: inline. Commit: d078251 (done; 6 new Rust tests, full suite green).
-- T2 — S1, S2, S4, S5 frontend: Calendar component, shortcut, bottom-bar button next to "?", help entry. Route: inline. Commit: —
+- T2 — S1, S2, S4, S5 frontend: Calendar component, shortcut, bottom-bar button next to "?", help entry. Route: inline. Commit: a5f09b8 (done). Slice 1 = d078251..a5f09b8 (~630 lines).
 - T3 — S6 Colombian holidays (pure function + tests, shown in grid). Route: inline. Commit: —
 - T4 — S8, S9 recurring tasks: `@cada …` parsing, occurrence expansion per month, per-date completion store. Route: inline. Commit: —
 - T5 — S7 reminders: hidden file format, CRUD from calendar, system notifications (new Tauri notification plugin — Risk item 5). Route: inline. Commit: —
@@ -31,4 +31,5 @@ Own Svelte component (not Cally) so it can grow; the user plans more additions l
 - L4 — Task date: "@2026-12-05 al final"; daily-note tasks: "No, solo con fecha explícita".
 - L5 — Shortcut: user asked "cmd + c"; it collides with copy, so the user chose ⌘⇧C.
 - L6 — User: "festivos colombia, recordatorios sin nota, tareas recurrentes (tipo hacear la casa todos los miercoles)".
+- L8 — T1/T2 evidence: Rust suite green (6 new calendar tests), 184 Vitest, svelte-check clean. Chromium probe with mocked IPC (fixed clock 2026-12-05): ⌘⇧C opens with today focused, dots on 5 and 20, arrows/PageDown move, checkbox calls set_task, ⌘C does nothing, double-click and Enter call open_daily with the ISO date, ⌘D still sends date null. livePreview.test.ts failed intermittently once under load (different test each run), passed 4/4 on branch and base — pre-existing flake.
 - L7 — Reminder storage: "un archivo pero que no esté visible en la app, pero que si pueda acceder a ella"; on time: "Notificación del sistema". Recurrence: "@cada miércoles"; completing: "Solo se marca esa fecha".

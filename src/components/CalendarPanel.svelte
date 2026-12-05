@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { api, type TaskHit } from '../lib/api'
   import { dayTitle, isoDate, monthGrid, monthTitle, moveSelection, parseIso, taskLabel, tasksByDay, weekdays } from '../lib/calendar'
+  import { colombianHolidays } from '../lib/holidays'
 
   let { refreshVersion, busy, onOpenDay, onToggle, onSelect, onClose }: {
     refreshVersion: number
@@ -24,6 +25,11 @@
   const view = $derived({ year: parseIso(selected).getFullYear(), month: parseIso(selected).getMonth() })
   const grid = $derived(monthGrid(view.year, view.month))
   const range = $derived({ from: grid[0].iso, to: grid[grid.length - 1].iso })
+  const firstYear = $derived(parseIso(range.from).getFullYear())
+  const lastYear = $derived(parseIso(range.to).getFullYear())
+  const holidays = $derived(firstYear === lastYear ? colombianHolidays(firstYear)
+    : new Map([...colombianHolidays(firstYear), ...colombianHolidays(lastYear)]))
+  const selectedHoliday = $derived(holidays.get(selected)?.join(' y '))
   const settled = $derived(response?.from === range.from && response.version === refreshVersion && response.retry === retry
     ? response : undefined)
   const days = $derived(tasksByDay(settled?.hits ?? []))
@@ -75,7 +81,8 @@
   function dayLabel(iso: string) {
     const day = days.get(iso)
     const tasks = day ? `, ${day.tasks.length} ${day.tasks.length === 1 ? 'tarea' : 'tareas'}` : ''
-    return `${dayTitle(iso)}${iso === today ? ', hoy' : ''}${tasks}`
+    const names = holidays.get(iso)
+    return `${dayTitle(iso)}${iso === today ? ', hoy' : ''}${tasks}${names ? `, festivo: ${names.join(' y ')}` : ''}`
   }
 
   async function toggle(task: TaskHit, checkbox: HTMLInputElement) {
@@ -114,7 +121,7 @@
             {#each week as cell (cell.iso)}
               {@const day = days.get(cell.iso)}
               <button type="button" role="gridcell" class="day" class:outside={!cell.inMonth} class:today={cell.iso === today}
-                aria-selected={cell.iso === selected} tabindex={cell.iso === selected ? 0 : -1}
+                class:holiday={holidays.has(cell.iso)} aria-selected={cell.iso === selected} tabindex={cell.iso === selected ? 0 : -1}
                 aria-current={cell.iso === today ? 'date' : undefined} aria-label={dayLabel(cell.iso)}
                 onclick={() => select(cell.iso)} ondblclick={() => { if (!busy) onOpenDay(cell.iso) }}>
                 {cell.day}
@@ -129,7 +136,10 @@
 
     <section class="day-details" aria-label={dayTitle(selected)}>
       <div class="toolbar">
-        <h3>{dayTitle(selected)}</h3>
+        <div class="day-heading">
+          <h3>{dayTitle(selected)}</h3>
+          {#if selectedHoliday}<p class="holiday-names">{selectedHoliday}</p>{/if}
+        </div>
         <button type="button" class="close" onclick={onClose}>Cerrar</button>
       </div>
       <button type="button" class="open-day" disabled={busy} onclick={() => onOpenDay(selected)}>Abrir nota del día</button>
@@ -165,7 +175,6 @@
   .month { flex: 0 0 auto; display: flex; flex-direction: column; gap: 0.4rem; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   h2, h3 { margin: 0; font-size: 0.95rem; font-weight: 600; }
-  h3 { flex: 1; }
   h2::first-letter, h3::first-letter { text-transform: uppercase; }
   .grid { display: flex; flex-direction: column; gap: 0.15rem; outline: none; }
   .row { display: grid; grid-template-columns: repeat(7, 2.3rem); gap: 0.15rem; }
@@ -176,6 +185,7 @@
   .day { position: relative; height: 2.3rem; padding: 0; font-variant-numeric: tabular-nums; }
   .day.outside { color: var(--text-muted); opacity: 0.55; }
   .day.today { color: var(--accent); font-weight: 700; }
+  .day.holiday { color: var(--error); }
   .day[aria-selected="true"] { background: var(--accent); color: var(--bg); font-weight: 700; opacity: 1; }
   .day:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
   .dot { position: absolute; inset-inline-start: 50%; inset-block-end: 0.25rem; width: 0.3rem; height: 0.3rem; margin-inline-start: -0.15rem; border-radius: 50%; background: var(--accent); }
@@ -184,6 +194,8 @@
   .today-button { align-self: flex-start; color: var(--link); }
   .day-details { flex: 1 1 14rem; min-width: 0; display: flex; flex-direction: column; gap: 0.55rem; }
   .toolbar { display: flex; align-items: center; gap: 0.5rem; }
+  .day-heading { flex: 1; }
+  .holiday-names { margin: 0.2rem 0 0; color: var(--text-muted); font-size: 0.78rem; }
   .close { color: var(--text-muted); }
   .open-day { align-self: flex-start; border: 1px solid var(--border); background: var(--bg-input); }
   ul { list-style: none; margin: 0; padding: 0; }
