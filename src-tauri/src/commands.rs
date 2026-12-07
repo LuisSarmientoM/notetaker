@@ -235,6 +235,18 @@ pub(crate) fn remove_reminder(state: State<'_, Backend>, date: String, time: Str
     state.with_vault(|active| reminders::remove(&active.vault, &date, &time, &text).map_err(message))
 }
 
+#[tauri::command]
+pub(crate) fn set_reminder_done(state: State<'_, Backend>, date: String, time: String, text: String, done: bool) -> Result<(), String> {
+    state.with_vault(|active| reminders::set_done(&active.vault, &date, &time, &text, done).map_err(message))
+}
+
+/// Reminders from the current minute on, plus earlier ones not yet done.
+#[tauri::command]
+pub(crate) fn list_open_reminders(state: State<'_, Backend>) -> Result<Vec<reminders::Reminder>, String> {
+    let now = chrono::Local::now().naive_local();
+    state.with_vault(|active| reminders::open(&active.vault, now).map_err(message))
+}
+
 impl Backend {
     /// Today's reminders in the active vault, or none when no vault is open.
     pub(crate) fn todays_reminders(&self, today: &str) -> Vec<reminders::Reminder> {

@@ -7,7 +7,11 @@ const TODAY: &str = "2026-12-05";
 const FILE: &str = ".notetaker/recordatorios.md";
 
 fn reminder(date: &str, time: &str, text: &str) -> Reminder {
-    Reminder { date: date.into(), time: time.into(), text: text.into() }
+    Reminder { date: date.into(), time: time.into(), text: text.into(), done: false }
+}
+
+fn done(date: &str, time: &str, text: &str) -> Reminder {
+    Reminder { done: true, ..reminder(date, time, text) }
 }
 
 #[test]
@@ -156,4 +160,73 @@ fn refuses_symlinked_folders_and_files_without_touching_the_destination() {
         assert_eq!(fs::read(&target).unwrap(), initial);
         assert!(fs::symlink_metadata(if link_folder { folder } else { dir.path().join(FILE) }).unwrap().is_symlink());
     }
+}
+
+#[test]
+fn marks_reminders_done_and_pending_in_place_keeping_other_bytes() {
+    let dir = tempdir().unwrap();
+    let vault = Vault::new(dir.path());
+    let file = dir.path().join(FILE);
+    fs::create_dir(dir.path().join(".notetaker")).unwrap();
+    fs::write(&file, b"# Manual\r\n- 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n- [ ] 2026-12-06 08:00 Old style").unwrap();
+
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar la luz", true).unwrap();
+    assert_eq!(fs::read(&file).unwrap(),
+        b"# Manual\r\n- [x] 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n- [ ] 2026-12-06 08:00 Old style");
+    assert_eq!(reminders::list(&vault, TODAY, "2026-12-06").unwrap(), [
+        done(TODAY, "10:00", "Pagar la luz"),
+        reminder(TODAY, "10:00", "Pagar la luz"),
+        reminder("2026-12-06", "08:00", "Old style"),
+    ]);
+    // Marking an already done reminder again changes nothing; adding it again does not duplicate it.
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar la luz", true).unwrap();
+    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", true).unwrap();
+    reminders::add(&vault, "2026-12-06", "08:00", "Old style").unwrap();
+    assert_eq!(fs::read(&file).unwrap(),
+        b"# Manual\r\n- [x] 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n- [x] 2026-12-06 08:00 Old style");
+
+    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", false).unwrap();
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar la luz", false).unwrap();
+    assert_eq!(fs::read(&file).unwrap(),
+        b"# Manual\r\n- 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n- 2026-12-06 08:00 Old style");
+
+    // A done reminder is removed like a pending one.
+    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", true).unwrap();
+    reminders::remove(&vault, "2026-12-06", "08:00", "Old style").unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"# Manual\r\n- 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n");
+
+    let before = fs::read(&file).unwrap();
+    let missing = reminders::set_done(&vault, TODAY, "11:00", "Nope", true).unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+    assert_eq!(missing.to_string(), "recordatorio no encontrado");
+    let invalid = reminders::set_done(&vault, TODAY, "24:00", "Nope", true).unwrap_err();
+    assert_eq!(invalid.to_string(), "hora inválida: se esperaba HH:MM");
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn open_reminders_are_future_or_not_done() {
+    let dir = tempdir().unwrap();
+    let vault = Vault::new(dir.path());
+    let now = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap().and_hms_opt(10, 0, 30).unwrap();
+    assert!(reminders::open(&vault, now).unwrap().is_empty());
+    fs::create_dir(dir.path().join(".notetaker")).unwrap();
+    fs::write(dir.path().join(FILE), b"- 2027-01-02 09:00 Next year\n- [x] 2026-12-01 08:00 Old done\n\
+        - 2026-11-20 08:00 Old pending\n- [x] 2026-12-05 10:00 Done this minute\n- [x] 2026-12-05 09:59 Done before\n\
+        - [x] 2026-12-06 07:00 Done ahead\n- 2026-12-05 09:00 Missed today\n").unwrap();
+    assert_eq!(reminders::open(&vault, now).unwrap(), [
+        reminder("2026-11-20", "08:00", "Old pending"),
+        reminder(TODAY, "09:00", "Missed today"),
+        done(TODAY, "10:00", "Done this minute"),
+        done("2026-12-06", "07:00", "Done ahead"),
+        reminder("2027-01-02", "09:00", "Next year"),
+    ]);
+}
+
+#[test]
+fn done_reminders_never_notify() {
+    let date = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+    let now = date.and_hms_opt(10, 0, 0).unwrap();
+    let entries = [done(TODAY, "10:00", "Already handled"), reminder(TODAY, "10:00", "Due")];
+    assert_eq!(reminders::due_now(&entries, now, now, &HashSet::new()), [&entries[1]]);
 }

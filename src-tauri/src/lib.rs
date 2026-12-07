@@ -87,6 +87,8 @@ pub fn run() {
             commands::list_reminders,
             commands::add_reminder,
             commands::remove_reminder,
+            commands::set_reminder_done,
+            commands::list_open_reminders,
             commands::set_task,
             commands::open_daily,
             commands::save_attachment,

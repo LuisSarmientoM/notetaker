@@ -13,7 +13,12 @@ pub struct Reminder {
     pub date: String,
     pub time: String,
     pub text: String,
+    /// Stored as `- [x] date time text`; plain `- date time text` is pending.
+    pub done: bool,
 }
+
+/// A parsed ledger line: done state, date, time and text.
+type Entry<'a> = (bool, &'a str, &'a str, &'a str);
 
 fn parse_date(date: &str) -> Option<NaiveDate> {
     daily::parse_iso_date(date).filter(|value| value.format("%Y-%m-%d").to_string() == date)
@@ -45,16 +50,38 @@ fn validate(date: &str, time: &str, text: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn parse_line(raw: &[u8]) -> Option<(&str, &str, &str)> {
+fn parse_line(raw: &[u8]) -> Option<Entry<'_>> {
     // Decode just this line, so even non-UTF-8 lines survive an edit untouched.
     let line = std::str::from_utf8(raw).ok()?;
     let line = match line.strip_suffix('\n') {
         Some(line) => line.strip_suffix('\r').unwrap_or(line),
         None => line,
     };
-    let (date, rest) = line.strip_prefix("- ")?.split_once(' ')?;
+    let line = line.strip_prefix("- ")?;
+    let (done, line) = if let Some(rest) = line.strip_prefix("[ ] ") {
+        (false, rest)
+    } else if let Some(rest) = line.strip_prefix("[x] ").or_else(|| line.strip_prefix("[X] ")) {
+        (true, rest)
+    } else {
+        (false, line)
+    };
+    let (date, rest) = line.split_once(' ')?;
     let (time, text) = rest.split_once(' ')?;
-    (parse_date(date).is_some() && parse_time(time).is_some() && valid_text(text)).then_some((date, time, text))
+    (parse_date(date).is_some() && parse_time(time).is_some() && valid_text(text)).then_some((done, date, time, text))
+}
+
+/// Same reminder regardless of its done state.
+fn same(raw: &[u8], date: &str, time: &str, text: &str) -> bool {
+    parse_line(raw).is_some_and(|(_, d, t, x)| (d, t, x) == (date, time, text))
+}
+
+fn to_reminder((done, date, time, text): Entry<'_>) -> Reminder {
+    Reminder { date: date.into(), time: time.into(), text: text.into(), done }
+}
+
+fn sorted(mut entries: Vec<Entry<'_>>) -> Vec<Reminder> {
+    entries.sort_by_key(|&(_, date, time, _)| (date, time));
+    entries.into_iter().map(to_reminder).collect()
 }
 
 fn lines(content: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -76,13 +103,53 @@ pub fn list(vault: &Vault, from: &str, to: &str) -> io::Result<Vec<Reminder>> {
     require_date(from)?;
     require_date(to)?;
     let content = read_ledger(&hidden::folder(vault))?;
-    let mut entries: Vec<_> = lines(&content).filter_map(parse_line)
-        .filter(|(date, _, _)| (from..=to).contains(date))
+    let entries = lines(&content).filter_map(parse_line)
+        .filter(|(_, date, _, _)| (from..=to).contains(date))
         .collect();
-    entries.sort_by_key(|&(date, time, _)| (date, time));
-    Ok(entries.into_iter().map(|(date, time, text)| Reminder {
-        date: date.into(), time: time.into(), text: text.into(),
-    }).collect())
+    Ok(sorted(entries))
+}
+
+/// Reminders still ahead (from the current minute on) or not yet done,
+/// ordered by date and time.
+pub fn open(vault: &Vault, now: NaiveDateTime) -> io::Result<Vec<Reminder>> {
+    let content = read_ledger(&hidden::folder(vault))?;
+    let minute = (now.format("%Y-%m-%d").to_string(), now.format("%H:%M").to_string());
+    let entries = lines(&content).filter_map(parse_line)
+        .filter(|&(done, date, time, _)| !done || (date, time) >= (minute.0.as_str(), minute.1.as_str()))
+        .collect();
+    Ok(sorted(entries))
+}
+
+/// Mark the first matching reminder done (`- [x] …`) or pending (`- …`),
+/// keeping its line ending and every other ledger byte.
+pub fn set_done(vault: &Vault, date: &str, time: &str, text: &str, done: bool) -> io::Result<()> {
+    validate(date, time, text)?;
+    let folder = hidden::folder(vault);
+    let mut content = read_ledger(&folder)?;
+    let mut offset = 0;
+    let mut found = None;
+    for raw in lines(&content) {
+        let end = offset + raw.len();
+        if same(raw, date, time, text) {
+            let current = parse_line(raw).is_some_and(|(state, ..)| state);
+            let ending = &raw[raw.trim_ascii_end().len()..];
+            let ending = if ending.ends_with(b"\n") { if ending.ends_with(b"\r\n") { "\r\n" } else { "\n" } } else { "" };
+            found = Some((offset..end, current, ending));
+            break;
+        }
+        offset = end;
+    }
+    let Some((range, current, ending)) = found else {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "recordatorio no encontrado"));
+    };
+    if current == done {
+        return Ok(());
+    }
+    let mark = if done { "[x] " } else { "" };
+    let line = format!("- {mark}{date} {time} {text}{ending}");
+    content.splice(range, line.into_bytes());
+    atomic::write(&folder.join(FILE), &content, true)?;
+    Ok(())
 }
 
 /// Add a reminder unless an identical line already exists.
@@ -90,7 +157,7 @@ pub fn add(vault: &Vault, date: &str, time: &str, text: &str) -> io::Result<()> 
     validate(date, time, text)?;
     let folder = hidden::folder(vault);
     let mut content = read_ledger(&folder)?;
-    if lines(&content).any(|raw| parse_line(raw) == Some((date, time, text))) {
+    if lines(&content).any(|raw| same(raw, date, time, text)) {
         return Ok(());
     }
     hidden::ensure_folder(&folder)?;
@@ -115,7 +182,7 @@ pub fn remove(vault: &Vault, date: &str, time: &str, text: &str) -> io::Result<(
     let mut found = None;
     for raw in lines(&content) {
         let end = offset + raw.len();
-        if parse_line(raw) == Some((date, time, text)) {
+        if same(raw, date, time, text) {
             found = Some(offset..end);
             break;
         }
@@ -140,7 +207,7 @@ pub fn due_now<'a>(
     reminders.iter().filter(|reminder| {
         let Some(at) = parse_date(&reminder.date).zip(parse_time(&reminder.time))
             .map(|(date, time)| date.and_time(time)) else { return false };
-        at.date() == now.date() && start <= at && at <= now
+        !reminder.done && at.date() == now.date() && start <= at && at <= now
             && !fired.contains(*reminder) && seen.insert(*reminder)
     }).collect()
 }
