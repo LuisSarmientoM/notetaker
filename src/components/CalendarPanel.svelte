@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { api, type RecurringTasks, type TaskHit } from '../lib/api'
+  import { api, type RecurringTasks, type Reminder, type TaskHit } from '../lib/api'
+  import { nextReminderTime } from '../lib/reminders'
   import { dayTitle, isoDate, monthGrid, monthTitle, moveSelection, parseIso, taskLabel, tasksByDay, weekdays } from '../lib/calendar'
   import { colombianHolidays } from '../lib/holidays'
   import { expandRecurring, recurringLabel, type RecurringOccurrence } from '../lib/recurring'
@@ -24,7 +25,11 @@
   let response = $state.raw<{
     from: string; version: number; retry: number; hits: TaskHit[] | null
     recurring: RecurringTasks | null; recurringError: string
+    reminders: Reminder[] | null
   }>()
+  let reminderTime = $state(nextReminderTime())
+  let reminderText = $state('')
+  let reminderError = $state('')
 
   const view = $derived({ year: parseIso(selected).getFullYear(), month: parseIso(selected).getMonth() })
   const grid = $derived(monthGrid(view.year, view.month))
@@ -53,6 +58,16 @@
     ...(days.get(selected)?.tasks ?? []).map((task) => ({ task, occurrence: undefined })),
     ...(recurringDays.get(selected) ?? []).map((occurrence) => ({ task: occurrence.task, occurrence })),
   ])
+  const reminderDays = $derived.by(() => {
+    const perDay = new Map<string, Reminder[]>()
+    for (const reminder of settled?.reminders ?? []) {
+      const day = perDay.get(reminder.date)
+      if (day) day.push(reminder)
+      else perDay.set(reminder.date, [reminder])
+    }
+    return perDay
+  })
+  const selectedReminders = $derived(reminderDays.get(selected) ?? [])
   const weeks = $derived(Array.from({ length: grid.length / 7 }, (_, index) => grid.slice(index * 7, index * 7 + 7)))
 
   onMount(() => {
@@ -65,14 +80,15 @@
     const version = refreshVersion
     const attempt = retry
     let current = true
-    void Promise.allSettled([api.listDatedTasks(from, to), api.listRecurringTasks(from, to)])
-      .then(([dated, recurring]) => {
+    void Promise.allSettled([api.listDatedTasks(from, to), api.listRecurringTasks(from, to), api.listReminders(from, to)])
+      .then(([dated, recurring, reminders]) => {
         if (!current) return
         response = {
           from, version, retry: attempt,
           hits: dated.status === 'fulfilled' ? dated.value : null,
           recurring: recurring.status === 'fulfilled' ? recurring.value : null,
           recurringError: recurring.status === 'rejected' ? errorText(recurring.reason) : '',
+          reminders: reminders.status === 'fulfilled' ? reminders.value : null,
         }
       })
     return () => { current = false }
@@ -107,12 +123,39 @@
   function dayLabel(iso: string) {
     const count = (days.get(iso)?.tasks.length ?? 0) + (recurringDays.get(iso)?.length ?? 0)
     const tasks = count ? `, ${count} ${count === 1 ? 'tarea' : 'tareas'}` : ''
+    const alarms = reminderDays.get(iso)?.length ?? 0
+    const reminders = alarms ? `, ${alarms} ${alarms === 1 ? 'recordatorio' : 'recordatorios'}` : ''
     const names = holidays.get(iso)
-    return `${dayTitle(iso)}${iso === today ? ', hoy' : ''}${tasks}${names ? `, festivo: ${names.join(' y ')}` : ''}`
+    return `${dayTitle(iso)}${iso === today ? ', hoy' : ''}${tasks}${reminders}${names ? `, festivo: ${names.join(' y ')}` : ''}`
   }
 
   function errorText(problem: unknown) {
     return problem instanceof Error ? problem.message : String(problem)
+  }
+
+  async function addReminder(event: SubmitEvent) {
+    event.preventDefault()
+    const text = reminderText.trim()
+    if (!text || !reminderTime || busy) return
+    reminderError = ''
+    try {
+      await api.addReminder(selected, reminderTime, text)
+      reminderText = ''
+    } catch (problem) {
+      reminderError = errorText(problem)
+    }
+    retry += 1
+  }
+
+  async function removeReminder(reminder: Reminder) {
+    if (busy) return
+    reminderError = ''
+    try {
+      await api.removeReminder(reminder)
+    } catch (problem) {
+      reminderError = errorText(problem)
+    }
+    retry += 1
   }
 
   async function toggle(task: TaskHit, checkbox: HTMLInputElement, occurrence?: RecurringOccurrence) {
@@ -161,6 +204,7 @@
                 aria-current={cell.iso === today ? 'date' : undefined} aria-label={dayLabel(cell.iso)}
                 onclick={() => select(cell.iso)} ondblclick={() => { if (!busy) onOpenDay(cell.iso) }}>
                 {cell.day}
+                {#if reminderDays.has(cell.iso)}<span class="bell" aria-hidden="true"></span>{/if}
                 {#if day || recurring}
                   <span class="dot" class:all-done={!day?.pending && !recurring?.some((entry) => !entry.done)} aria-hidden="true"></span>
                 {/if}
@@ -200,6 +244,29 @@
           {!settled ? 'Cargando tareas…' : settled.hits === null ? 'No se pudieron cargar las tareas.' : 'Sin tareas para este día'}
         </p>
       {/if}
+
+      <h4>Recordatorios</h4>
+      {#if reminderError}<p class="error" role="alert">{reminderError}</p>{/if}
+      {#if settled?.reminders === null}
+        <p class="status" role="status">No se pudieron cargar los recordatorios.</p>
+      {/if}
+      {#if selectedReminders.length}
+        <ul class="reminders">
+          {#each selectedReminders as reminder, index (`${reminder.time}:${reminder.text}:${index}`)}
+            <li>
+              <span class="time">{reminder.time}</span>
+              <span class="reminder-text">{reminder.text}</span>
+              <button type="button" class="remove" disabled={busy} aria-label={`Eliminar recordatorio: ${reminder.time} ${reminder.text}`}
+                onclick={() => void removeReminder(reminder)}>×</button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      <form class="add-reminder" onsubmit={addReminder}>
+        <input type="time" required aria-label="Hora del recordatorio" bind:value={reminderTime} />
+        <input type="text" required placeholder="Nuevo recordatorio" aria-label="Texto del recordatorio" bind:value={reminderText} />
+        <button type="submit" disabled={busy || !reminderText.trim()}>Añadir</button>
+      </form>
     </section>
   </div>
 </dialog>
@@ -229,6 +296,17 @@
   .day[aria-selected="true"], .day[aria-selected="true"]:hover:not(:disabled) { background: var(--accent); color: var(--bg); font-weight: 700; opacity: 1; }
   .day:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
   .dot { position: absolute; inset-inline-start: 50%; inset-block-end: 0.25rem; width: 0.3rem; height: 0.3rem; margin-inline-start: -0.15rem; border-radius: 50%; background: var(--accent); }
+  .bell { position: absolute; inset-block-start: 0.25rem; inset-inline-end: 0.3rem; width: 0.3rem; height: 0.3rem; border-radius: 50%; background: var(--link); }
+  .day[aria-selected="true"] .bell { background: var(--bg); }
+  h4 { margin: 0.4rem 0 0; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); }
+  .reminders li { gap: 0.5rem; padding-inline-start: 0.4rem; }
+  .time { font-variant-numeric: tabular-nums; color: var(--accent); }
+  .reminder-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .remove { color: var(--text-muted); padding: 0.1rem 0.45rem; }
+  .add-reminder { display: flex; gap: 0.35rem; }
+  .add-reminder input { min-width: 0; padding: 0.3rem 0.45rem; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--bg-input); color: var(--text); }
+  .add-reminder input[type="text"] { flex: 1; }
+  .add-reminder button { border: 1px solid var(--border); background: var(--bg-input); }
   .dot.all-done { background: var(--text-muted); }
   .day[aria-selected="true"] .dot { background: var(--bg); }
   .today-button { align-self: flex-start; color: var(--link); }

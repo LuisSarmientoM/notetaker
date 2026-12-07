@@ -2,10 +2,12 @@ mod atomic;
 mod commands;
 pub mod config;
 pub mod daily;
+mod hidden;
 pub mod index;
 pub mod meta;
 pub mod parser;
 pub mod recurring;
+pub mod reminders;
 #[cfg(target_os = "macos")]
 mod tab_menu;
 pub mod tasks;
@@ -15,6 +17,34 @@ pub mod vault;
 pub mod watcher;
 
 use tauri::Manager;
+
+/// Polls today's reminders and shows a system notification when each one is
+/// due. Reminders already past when the app started never fire.
+fn spawn_reminder_loop(app: tauri::AppHandle) {
+    use std::collections::HashSet;
+    use tauri_plugin_notification::NotificationExt;
+    let start = chrono::Local::now().naive_local();
+    std::thread::spawn(move || {
+        let mut fired = HashSet::new();
+        loop {
+            let now = chrono::Local::now().naive_local();
+            let today = now.format("%Y-%m-%d").to_string();
+            let todays = app.state::<commands::Backend>().todays_reminders(&today);
+            let due: Vec<_> = reminders::due_now(&todays, now, start, &fired).into_iter().cloned().collect();
+            for reminder in due {
+                let shown = app.notification().builder()
+                    .title("Recordatorio")
+                    .body(format!("{} {}", reminder.time, reminder.text))
+                    .show();
+                if let Err(err) = shown {
+                    eprintln!("could not show reminder: {err}");
+                }
+                fired.insert(reminder);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(15));
+        }
+    });
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -26,6 +56,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(commands::Backend::default())
         .setup(|app| {
             let start = || -> Result<(), String> {
@@ -38,6 +69,7 @@ pub fn run() {
             if let Err(err) = start() {
                 eprintln!("could not open configured vault: {err}");
             }
+            spawn_reminder_loop(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -52,6 +84,9 @@ pub fn run() {
             commands::list_dated_tasks,
             commands::list_recurring_tasks,
             commands::set_recurring_done,
+            commands::list_reminders,
+            commands::add_reminder,
+            commands::remove_reminder,
             commands::set_task,
             commands::open_daily,
             commands::save_attachment,

@@ -1,7 +1,7 @@
 use crate::index::{Index, NoteSummary, SearchHit, TagCount, TaskHit};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
-use crate::{config, meta, recurring, tasks, template, trash};
+use crate::{config, meta, recurring, reminders, tasks, template, trash};
 use chrono::Local;
 use serde::Serialize;
 use notify::RecommendedWatcher;
@@ -217,6 +217,30 @@ pub(crate) fn list_recurring_tasks(state: State<'_, Backend>, from: String, to: 
 #[tauri::command]
 pub(crate) fn set_recurring_done(state: State<'_, Backend>, date: String, title: String, text: String, done: bool) -> Result<(), String> {
     state.with_vault(|active| recurring::set_done(&active.vault, &date, &title, &text, done).map_err(message))
+}
+
+/// Reminders stored in the hidden vault folder, within the inclusive range.
+#[tauri::command]
+pub(crate) fn list_reminders(state: State<'_, Backend>, from: String, to: String) -> Result<Vec<reminders::Reminder>, String> {
+    state.with_vault(|active| reminders::list(&active.vault, &from, &to).map_err(message))
+}
+
+#[tauri::command]
+pub(crate) fn add_reminder(state: State<'_, Backend>, date: String, time: String, text: String) -> Result<(), String> {
+    state.with_vault(|active| reminders::add(&active.vault, &date, &time, &text).map_err(message))
+}
+
+#[tauri::command]
+pub(crate) fn remove_reminder(state: State<'_, Backend>, date: String, time: String, text: String) -> Result<(), String> {
+    state.with_vault(|active| reminders::remove(&active.vault, &date, &time, &text).map_err(message))
+}
+
+impl Backend {
+    /// Today's reminders in the active vault, or none when no vault is open.
+    pub(crate) fn todays_reminders(&self, today: &str) -> Vec<reminders::Reminder> {
+        self.with_vault(|active| reminders::list(&active.vault, today, today).map_err(message))
+            .unwrap_or_default()
+    }
 }
 
 /// Checks or unchecks file line `line` if it still reads `text`; otherwise fails

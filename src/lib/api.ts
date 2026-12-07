@@ -10,6 +10,7 @@ export type SearchResult = { title: string; snippet: string }
 export type TaskHit = { title: string; folder: string; line: number; body_line: number; done: boolean; text: string; due: string | null; repeat: string | null }
 export type RecurringCompletion = { date: string; title: string; text: string }
 export type RecurringTasks = { tasks: TaskHit[]; completed: RecurringCompletion[] }
+export type Reminder = { date: string; time: string; text: string }
 export type TagSummary = { tag: string; count: number }
 export type VaultChange = { changed: string[]; removed: string[] }
 
@@ -38,6 +39,9 @@ export const api = {
   listRecurringTasks: (from: string, to: string) => invoke<RecurringTasks>('list_recurring_tasks', { from, to }),
   setRecurringDone: (date: string, title: string, text: string, done: boolean) =>
     invoke<void>('set_recurring_done', { date, title, text, done }),
+  listReminders: (from: string, to: string) => invoke<Reminder[]>('list_reminders', { from, to }),
+  addReminder: (date: string, time: string, text: string) => invoke<void>('add_reminder', { date, time, text }),
+  removeReminder: ({ date, time, text }: Reminder) => invoke<void>('remove_reminder', { date, time, text }),
   setTask: (title: string, line: number, text: string, done: boolean) =>
     invoke<void>('set_task', { title, line, text, done }),
   listTags: () => invoke<TagSummary[]>('list_tags'),
