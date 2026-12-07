@@ -5,6 +5,7 @@
   import Sidebar from './components/Sidebar.svelte'
   import SearchPalette from './components/SearchPalette.svelte'
   import TasksPanel from './components/TasksPanel.svelte'
+  import RemindersPanel from './components/RemindersPanel.svelte'
   import CalendarPanel from './components/CalendarPanel.svelte'
   import ShortcutsHelp from './components/ShortcutsHelp.svelte'
   import Editor from './components/Editor.svelte'
@@ -36,7 +37,7 @@
   let detailsVisible = $state(readDetailsVisible())
   let sidebarToggleButton = $state<HTMLButtonElement>()
   const sidebarToggleLabel = $derived(sidebarCollapsed ? 'Mostrar barra lateral' : 'Ocultar barra lateral')
-  type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'calendar' | 'help' }
+  type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'reminders' | 'calendar' | 'help' }
     | { kind: 'move' | 'delete'; title: string }
   let overlay = $state<Overlay | null>(null)
   let overlayReturnFocus: HTMLElement | null = null
@@ -598,7 +599,7 @@
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
     <Sidebar items={$notes} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
       {busy} {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch}
-      onTasks={() => openOverlay({ kind: 'tasks' })} onRename={focusRename}
+      onTasks={() => openOverlay({ kind: 'tasks' })} onReminders={() => openOverlay({ kind: 'reminders' })} onRename={focusRename}
       onMove={(title) => openOverlay({ kind: 'move', title })}
       onDelete={(title) => openOverlay({ kind: 'delete', title })} />
     <main class="reading-pane">
@@ -677,9 +678,11 @@
   <SearchPalette initialQuery={overlay.query} {refreshVersion} onSelect={selectSearchResult} onClose={closeOverlay} />
 {:else if overlay?.kind === 'tasks'}
   <TasksPanel {refreshVersion} {busy} onToggle={toggleTask} onSelect={selectTask} onClose={closeOverlay} />
+{:else if overlay?.kind === 'reminders'}
+  <RemindersPanel {busy} onClose={closeOverlay} />
 {:else if overlay?.kind === 'calendar'}
   <CalendarPanel {refreshVersion} {busy} onOpenDay={(iso) => void openDayFromCalendar(iso)} onToggle={toggleTask}
-    onSelect={selectTask} onClose={closeOverlay} />
+    onSelect={selectTask} onOpenNote={selectSearchResult} onClose={closeOverlay} />
 {:else if overlay?.kind === 'help'}
   <ShortcutsHelp {modifier} onClose={closeOverlay} />
 {:else if overlay?.kind === 'move'}

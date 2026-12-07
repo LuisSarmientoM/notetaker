@@ -14,6 +14,12 @@ Own Svelte component (not Cally) so it can grow; the user plans more additions l
 - S7 — "recordatorios sin nota": reminders that are not notes, stored in "un archivo pero que no esté visible en la app, pero que si pueda acceder a ella" — a file inside a hidden vault folder (dot-folder, like `.papelera`), readable and editable outside the app. A reminder has a date and time and fires a "Notificación del sistema" at that time (only while the app is running). Reminders show on their day in the calendar.
 - S8 — "tareas recurrentes (tipo hacear la casa todos los miercoles)": written as "@cada miércoles" at the end of a task (`- [ ] Hacer aseo @cada miércoles`; also `@cada día`, `@cada mes 15`, `@cada lunes y jueves`). They appear on every matching day of the calendar.
 - S9 — Completing a recurring task: "Solo se marca esa fecha" — the task line does not change; the completed dates are stored outside the note (hidden vault folder, as S7) and only that occurrence shows as done.
+- S10 — "No tengo una manera de ver los recordatorios (solo me interezan los futuros o sin terminar)": reminders can be marked done "Igual que tareas"; a reminders list reachable "desde kebab menu" shows reminders that are in the future or not done.
+- S11 — "implementar la UI [Image #1]": calendar restyled after the mockup (one column; month name bold + year muted; weekday initials L M X J V S D; weekends muted, holidays red; selected day filled accent circle; dots for days with items; "Pendientes · N" list with round checkboxes and `Carpeta › Nota` under each item; note-open icon; bottom bar with time chip and "Nuevo recordatorio ↵").
+- S12 — "el punto arriba a la derecha lleva a el día de hoy".
+- S13 — "la lista de pendientes tiene siempre el mismo alto haya o no pendientes".
+- S14 — "Si no hay pendientes mostrar un hint".
+- S15 — "tareas completadas se tachan y llevan al final de la lista".
 
 ## Tasks
 
@@ -22,6 +28,8 @@ Own Svelte component (not Cally) so it can grow; the user plans more additions l
 - T3 — S6 Colombian holidays (pure function + tests, shown in grid). Route: gentle-ai-worker (context backstop). Commit: 1d36613 (done). Slice 2 starts here.
 - T4 — S8, S9 recurring tasks: `@cada …` parsing, occurrence expansion per month, per-date completion store. Route: gentle-ai-worker (context backstop). Commit: e5b6ce7 (done).
 - T5 — S7 reminders: hidden file format, CRUD from calendar, system notifications (new Tauri notification plugin — Risk item 5). Route: inline. Commit: see git log (feat(calendar): add reminders). Done.
+- T6 — S10 backend + panel: reminder done state in the hidden ledger (`- [x] fecha hora texto`; legacy `- fecha hora texto` stays pending), set_reminder_done, open-reminders query, done reminders never notify; RemindersPanel from the kebab menu. Route: inline. Risk item 1 (ledger format). Commit: pending.
+- T7 — S11-S15 calendar UI after the mockup; the day's reminders share the Pendientes list. Route: inline. Commit: pending.
 
 ## Log
 
@@ -36,3 +44,4 @@ Own Svelte component (not Cally) so it can grow; the user plans more additions l
 - L10 — T4 evidence: worker RED (Rust 101 / Vitest missing module) → GREEN; parent rerun: 140 Rust, 210 Vitest, svelte-check clean. Chromium probe: `@cada miércoles` dots on every Wednesday, checking 2026-12-09 sends set_recurring_done for that date only, 16 stays pending, clicking the label opens the note. Parent fixed selected-day hover losing the accent (from T2). Assess 1d36613..e5b6ce7: medium, under_budget, no review due.
 - L7 — Reminder storage: "un archivo pero que no esté visible en la app, pero que si pueda acceder a ella"; on time: "Notificación del sistema". Recurrence: "@cada miércoles"; completing: "Solo se marca esa fecha".
 - L11 — User: "Tengo el error cuando lanzo pnpm tauri dev, error[E0432]: unresolved import `crate::hidden`" → `mod hidden;` was missing in lib.rs; also fixed E0502 in reminders::remove. Then "Si falta algo, puedes continuar": added list/add/remove_reminder commands, notification plugin init, 15 s reminder loop (fires only reminders due after app start), calendar UI (bell marker, list, add form, remove). Evidence: 145 Rust (5 reminders), 212 Vitest, svelte-check clean. Native notification not yet observed manually.
+- L12 — User (2026-12-07): "Mejroas para la app: - No tengo una manera de ver los recordatiorios (solo me interezan los futuros o sin terminar) - implementar la UI [Image #1] - el punto arriba a la derecha lleva a el día de hoy - la lista de pendientes tiene siempre el mismo alto haya o no pendientes - Si no hay pendientes mostrar un hint - tareas completadas se tachan y llevan al final de la lista". Answers: reminders "Igual que tareas, poder acceder a la lista desde kebab menu"; Pendientes = "Las tareas del día seleccionado".
