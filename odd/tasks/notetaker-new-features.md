@@ -22,11 +22,11 @@ Delivery: "Por tandas, una rama/PR cada una". Tranche 1 editor (S3, S6–S9), tr
 - [x] T1 — S7 — parent — Fold Markdown sections and nested lists (gutter + keyboard). Commit: `8f78839`.
 - [x] T2 — S8 — parent — Continue lists on Enter and indent/outdent list items with Tab/Shift+Tab. Commit: `069cb80`.
 - [x] T3 — S9 — parent — Highlight fenced code by language in the live editor, its rendered blocks and reading mode. Commit: `0e67dfc`. Risk: item 5 (new dependency `@codemirror/language-data`).
-- [ ] T4 — S3 — worker — Outline panel with the current note's headings; click jumps to the heading. Commit: —
-- [ ] T5 — S6 — worker — Visual table editor for Markdown tables in live mode. Commit: —
-- [ ] T6 — S4, S5 — parent — Tranche 2: section links and embeds (own branch).
-- [ ] T7 — S1, S2 — parent — Tranche 3: pinned notes and split view (own branch).
-- [ ] T8 — S10 — parent — Tranche 4: automatic backups (own branch).
+- [x] T4 — S3 — worker — Outline panel with the current note's headings; click jumps to the heading. Commit: `219bc6d`.
+- [x] T5 — S6 — worker — Visual table editor for Markdown tables in live mode. Commit: `14473a2`.
+- [x] T6 — S4, S5 — worker — Tranche 2: section links and embeds on `feat/links`. Commit: `653368b`.
+- [x] T7 — S1, S2 — worker — Tranche 3 on `feat/pinned-split`: pinned notes `1489aa1`, split view `71e82e0`.
+- [x] T8 — S10 — worker + parent — Tranche 4 on `feat/backups` (from `main`). Commit: `572ffc3`.
 
 ## Log
 
@@ -45,3 +45,6 @@ Delivery: "Por tandas, una rama/PR cada una". Tranche 1 editor (S3, S6–S9), tr
 - L3: No preguntes nada, termina todo lo que puedas
 - L4: Decisions taken without asking (per L3): tranches are stacked branches (each from the previous) because they share Editor.svelte, shortcuts and README; pinned notes go in a "Fijadas" section at the bottom (footer) of the sidebar, stored in `.notetaker/fijadas.md` like reminders, so the files stay untouched and the list travels with the vault.
 - L5: T1–T3 evidence: Vitest RED (missing modules) then GREEN; 238 tests, `npm run check`, build pass. Browser harness (`.scratch/`, untracked) on the user's running Vite at :1420: fold marker folds `- dos` with its sublist; Tab/Shift+Tab nest and unnest with children; Enter continues `2. y` with `3. `; `ts` block highlighted in reading view, rendered block and raw editor lines (`tok-keyword`, `tok-typeName`…). Lock files: both `package-lock.json` and `pnpm-lock.yaml` are maintained. Slice boundary: 511 authored lines after T3 — publish tranche 1 as two review slices (T1–T2, T3–T5) if needed.
+- L6: T4–T8 evidence. Outline: 249 Vitest, check. Tables: 250 Vitest, browser grid edit/add/remove/align/locked. Links+embeds: 262 Vitest, 172 Rust, five mocked-Chrome scenarios; index schema 9 rebuilds the cache once. Backups: parent fixed same-folder-name vaults sharing retention (prefix now `<name>-<8hex path hash>-`, pinned by a test); 149 Rust tests, 217 Vitest. Pinned: 244 Vitest + Rust pins suite; rebased onto `feat/links` resolving README/App import conflicts; Rust green after rebase. Split view: 272 Vitest (3 consecutive runs), check, production build; same note in both panes → right pane mirrors read-only.
+- L7: Disk filled (ENOSPC) during parallel Rust builds; removed session-created duplicate `target/` dirs and built all worktrees with `CARGO_TARGET_DIR` = main worktree target.
+- L8: Not verified: physical keys in the desktop app, Backup ahora UI, split view at narrow widths and end-to-end save/watcher in Tauri, pinned refresh after hand edits in a running app. Branch stack: feat/editor-tools → feat/links → feat/pinned-split; feat/backups from main. No push or PR.
