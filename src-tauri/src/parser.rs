@@ -83,12 +83,26 @@ fn collect_tags(text: &str, seen: &mut HashSet<String>, tags: &mut Vec<String>) 
     }
 }
 
+fn link_parts(target: &str) -> (&str, &str) {
+    let (title, suffix) = target.split_at(target.find('#').unwrap_or(target.len()));
+    (title.trim(), suffix)
+}
+
 pub fn extract_links(markdown: &str) -> Vec<String> {
+    extract_note_links(markdown, "")
+}
+
+pub(crate) fn extract_note_links(markdown: &str, current_title: &str) -> Vec<String> {
     let mut seen = HashSet::new();
     LINK.captures_iter(markdown)
         .filter_map(|capture| {
-            let title = capture.get(1)?.as_str();
-            (!title.trim().is_empty() && seen.insert(title_key(title))).then(|| title.to_owned())
+            let (title, suffix) = link_parts(capture.get(1)?.as_str());
+            let title = if title.is_empty() && suffix.len() > 1 && !suffix[1..].trim().is_empty() {
+                current_title
+            } else {
+                title
+            };
+            (!title.is_empty() && seen.insert(title_key(title))).then(|| title.to_owned())
         })
         .collect()
 }
@@ -97,9 +111,10 @@ pub(crate) fn rewrite_links(markdown: &str, old: &str, new: &str) -> Option<Stri
     let old = title_key(old);
     let mut changed = false;
     let rewritten = LINK.replace_all(markdown, |capture: &Captures<'_>| {
-        if title_key(&capture[1]) == old {
+        let (title, suffix) = link_parts(&capture[1]);
+        if !title.is_empty() && title_key(title) == old {
             changed = true;
-            format!("[[{new}]]")
+            format!("[[{new}{suffix}]]")
         } else {
             capture[0].to_owned()
         }

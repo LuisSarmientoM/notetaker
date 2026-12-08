@@ -125,6 +125,11 @@ a { color: var(--link); }
 .cm-table-editor button:disabled { opacity: 0.5; }
 
 .cm-live-block { padding-block: 0.25rem; }
+.note-embed { margin-block: 0.5rem; border: 1px solid var(--border); border-radius: 0.4rem; padding: 0.35rem 0.7rem; }
+.note-embed-header { display: block; font-size: 0.85em; font-weight: 600; }
+.note-embed-notice { color: var(--text-muted); }
+.note-embed > :nth-child(2) { margin-block-start: 0.35rem; }
+.note-embed > :last-child { margin-block-end: 0; }
 .cm-live-task { margin-inline: 0 0.15em; vertical-align: middle; accent-color: var(--accent); }
 .cm-live-wiki { cursor: pointer; }
 .cm-line:is(.cm-live-h1, .cm-live-h2, .cm-live-h3, .cm-live-h4, .cm-live-h5, .cm-live-h6) { font-weight: 600; }

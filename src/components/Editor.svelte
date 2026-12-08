@@ -18,16 +18,18 @@
   import { menuAnchor, opensContextMenu, type MenuEntry, type Point } from '../lib/contextMenu'
   import { toggleInline, toggleLine, type InlineFormat, type LineFormat } from '../lib/format'
   import { findCodeLanguage, highlightVersion } from '../lib/codeHighlight'
+  import { embedVersion, type NoteTarget } from '../lib/embeds'
+  import { noteOutline } from '../lib/outline'
   import { noteFolding } from '../lib/folding'
   import { indentListItems, outdentListItems } from '../lib/lists'
   import { collectBlocks, collectInline, tableBlockAt, toggleTaskChange } from '../lib/livePreview'
   import { deleteColumn, deleteRow, formatTable, insertColumn, insertRow, parseTable, setAlign, setCell } from '../lib/tables'
   import type { MarkdownTable, TableAlignment } from '../lib/tables'
-  import { inlineMarks, renderNoteMarkdown, startsTag } from '../lib/markdown'
+  import { inlineMarks, parseNoteTarget, renderNoteMarkdown, startsTag } from '../lib/markdown'
   import { notes, tags, titleKey } from '../lib/stores'
   import ContextMenu from './ContextMenu.svelte'
 
-  let { content, titles, vaultRoot, noteFolder, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
+  let { content, titles, vaultRoot, noteFolder, noteTitle, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
     content: string
     titles: ReadonlySet<string>
     vaultRoot: string
@@ -35,7 +37,8 @@
     locked: boolean
     focusLine?: { line: number; nonce: number } | null
     onFocusedLine?: (nonce: number) => void
-    onNote: (title: string) => void
+    noteTitle: string
+    onNote: (title: string, section?: string) => void
     onEdit: (content: string) => void
     onError: (error: unknown) => void
   } = $props()
@@ -188,6 +191,19 @@
     return false
   }
 
+  function linkOption(label: string, detail: string): Completion {
+    return {
+      label, detail,
+      apply(editor, completion, from, to) {
+        const insert = linkApply(label, editor.state.sliceDoc(to, to + 2))
+        editor.dispatch({
+          ...insertCompletionText(editor.state, insert, from, to),
+          annotations: pickedCompletion.of(completion),
+        })
+      },
+    }
+  }
+
   const source: CompletionSource = ({ state, pos }) => {
     if (state.readOnly || inCode(state, pos, 0)) return null
     const line = state.doc.lineAt(pos)
@@ -195,20 +211,22 @@
     if (!trigger) return null
 
     const from = line.from + trigger.from
+    if (trigger.kind === 'section') {
+      const open = line.text.lastIndexOf('[[', trigger.from - 1)
+      if (inCode(state, line.from + open)) return null
+      const completion = (body: string) => {
+        const headings = noteOutline(body).filter(({ text }) => !text.includes(']'))
+        const options = rankCompletions(headings, trigger.query, ({ text }) => text)
+          .map(({ text, level }) => linkOption(text, '#'.repeat(level)))
+        return options.length ? { from, options, filter: false } : null
+      }
+      if (!trigger.title || titleKey(trigger.title) === titleKey(noteTitle)) return completion(state.doc.toString())
+      return api.readNote(trigger.title).then(({ body }) => completion(body), () => null)
+    }
     if (inCode(state, from - (trigger.kind === 'link' ? 2 : 1))) return null
 
     const options = trigger.kind === 'link'
-      ? rankCompletions(get(notes), trigger.query, ({ title }) => title).map(({ title, folder }) => ({
-          label: title,
-          detail: folder,
-          apply(editor: EditorView, completion: Completion, from: number, to: number) {
-            const insert = linkApply(title, editor.state.sliceDoc(to, to + 2))
-            editor.dispatch({
-              ...insertCompletionText(editor.state, insert, from, to),
-              annotations: pickedCompletion.of(completion),
-            })
-          },
-        }))
+      ? rankCompletions(get(notes), trigger.query, ({ title }) => title).map(({ title, folder }) => linkOption(title, folder))
       : rankCompletions(get(tags), trigger.query, ({ tag }) => tag, ({ count }) => count).map(({ tag, count }) => ({
           label: tag,
           detail: String(count),
@@ -222,8 +240,9 @@
       decorate(add, from, to, match, editor) {
         if (inCode(editor.state, from)) return
         if (match[1] !== undefined) {
-          const title = match[1].trim()
-          if (title) add(from, to, knownTitles.has(titleKey(title)) ? wiki : broken)
+          if (match[0].startsWith('!')) return
+          const target = parseNoteTarget(match[1])
+          if (target) add(from, to, !target.title || knownTitles.has(titleKey(target.title)) ? wiki : broken)
         } else {
           const line = editor.state.doc.lineAt(from)
           if (startsTag(line.text, from - line.from)) add(from, to, tag)
@@ -302,9 +321,9 @@
         element.title = 'Mostrar código fuente del bloque'
         element.addEventListener('click', (event) => {
           event.preventDefault()
-          const title = noteLinkTarget(event, 'a[data-note-title]')
-          if (title) onNote(title)
-          else reveal()
+          const link = noteLinkTarget(event, 'a[data-note-title]', true)
+          if (link) onNote(link.title, link.section)
+          else if (!(event.target instanceof Element && event.target.closest('a'))) reveal()
         })
         element.addEventListener('keydown', (event) => {
           if (event.key === 'Enter' && event.target === element) {
@@ -485,7 +504,7 @@
     return Decoration.set(collectBlocks(state).map((block) => {
       const table = block.kind === 'table' && tableBlockAt(state, block.from)
       const widget = table ? new TableWidget(table.source, state.readOnly) : new BlockWidget(block, render)
-      return block.kind === 'image'
+      return block.from === block.to
         ? Decoration.widget({ widget, block: true, side: 1 }).range(block.from)
         : Decoration.replace({ widget, block: true, inclusive: false }).range(block.from, block.to)
     }), true)
@@ -514,7 +533,11 @@
       ...headings.map(({ from, level }) => headingLines[level - 1].range(from)),
       ...rules.map(({ from }) => ruleLine.range(from)),
       ...tasks.map(({ from, to, checked }) => Decoration.replace({ widget: new TaskWidget(checked, view.state.readOnly) }).range(from, to)),
-      ...wikiLinks.map(({ from, to, title }) => Decoration.mark({ class: 'cm-live-wiki', attributes: { 'data-note-title': title } }).range(from, to)),
+      ...wikiLinks.map(({ from, to, title, section }) => {
+        const attributes: Record<string, string> = { 'data-note-title': title }
+        if (section) attributes['data-note-section'] = section
+        return Decoration.mark({ class: 'cm-live-wiki', attributes }).range(from, to)
+      }),
     ], true)
   }
 
@@ -529,26 +552,29 @@
     }
   }, { decorations: (plugin) => plugin.decorations })
 
-  function noteLinkTarget(event: MouseEvent, selector: string) {
-    if (event.button !== 0 || !(event.metaKey || event.ctrlKey) || !(event.target instanceof Element)) return
-    return event.target.closest<HTMLElement>(selector)?.dataset.noteTitle
+  function noteLinkTarget(event: MouseEvent, selector: string, allowEmbedHeader = false): NoteTarget | undefined {
+    if (event.button !== 0 || !(event.target instanceof Element)) return
+    const link = event.target.closest<HTMLElement>(selector)
+    if (!link || !(event.metaKey || event.ctrlKey || (allowEmbedHeader && link.classList.contains('note-embed-header')))) return
+    const { noteTitle, noteSection } = link.dataset
+    if (noteTitle !== undefined) return { title: noteTitle, section: noteSection }
   }
 
   const liveLinkEvents = EditorView.domEventHandlers({
     mousedown: (event) => Boolean(noteLinkTarget(event, '.cm-live-wiki')),
     click(event) {
-      const title = noteLinkTarget(event, '.cm-live-wiki')
-      if (!title) return false
-      onNote(title)
+      const link = noteLinkTarget(event, '.cm-live-wiki')
+      if (!link) return false
+      onNote(link.title, link.section)
       return true
     },
   })
   const liveMarkdown = markdown({ base: markdownLanguage, codeLanguages: findCodeLanguage })
-  function liveExtensions(known: ReadonlySet<string>, root: string, folder: string, _grammars: number) {
-    return [liveMarkdown, blockRenderer.of((source) => renderNoteMarkdown(source, known, root, folder)), liveBlocks, liveInline, liveLinkEvents]
+  function liveExtensions(known: ReadonlySet<string>, root: string, folder: string, title: string, _grammars: number, _embeds: number) {
+    return [liveMarkdown, blockRenderer.of((source) => renderNoteMarkdown(source, known, root, folder, title)), liveBlocks, liveInline, liveLinkEvents]
   }
-  // A new renderer (after a code grammar loads) redraws the rendered blocks.
-  const modeExtensions = $derived(liveExtensions(titles, vaultRoot, noteFolder, $highlightVersion))
+  // A new renderer redraws the blocks after a code grammar or an embed loads.
+  const modeExtensions = $derived(liveExtensions(titles, vaultRoot, noteFolder, noteTitle, $highlightVersion, $embedVersion))
 
   const noteHighlight = HighlightStyle.define([
     { tag: t.heading1, color: 'var(--note-h1)' },

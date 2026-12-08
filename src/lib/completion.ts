@@ -1,12 +1,17 @@
 import { inlineMarks, startsTag } from './markdown'
 
 type Trigger = { kind: 'link' | 'tag'; from: number; query: string }
+  | { kind: 'section'; title: string; from: number; query: string }
 
 export function completionTrigger(lineText: string, column: number): Trigger | null {
   const before = lineText.slice(0, column)
   const open = before.lastIndexOf('[[')
   if (open > before.lastIndexOf(']]')) {
     const from = open + 2
+    const hash = before.indexOf('#', from)
+    if (hash >= 0) {
+      return { kind: 'section', title: before.slice(from, hash).trim(), from: hash + 1, query: before.slice(hash + 1) }
+    }
     return { kind: 'link', from, query: before.slice(from) }
   }
 

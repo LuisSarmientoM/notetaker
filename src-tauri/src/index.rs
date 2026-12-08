@@ -8,7 +8,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use vault::{Fingerprint, NoteFile, Vault, title_key};
 
-/// Bump when the schema changes: an index with another version is rebuilt.
 /// Excludes notes in Plantillas/ (keys are lowercase; see `template::FOLDER`).
 const NOT_TEMPLATE: &str = "notes.folder_key != 'plantillas' AND instr(notes.folder_key, 'plantillas/') != 1";
 
@@ -16,7 +15,8 @@ const NOT_TEMPLATE: &str = "notes.folder_key != 'plantillas' AND instr(notes.fol
 // 6: tasks table. `open_checked` writes this version after creating SCHEMA.
 // 7: tasks.due (trailing `@YYYY-MM-DD`) for the calendar.
 // 8: tasks.repeat (trailing `@cada …`) for recurring calendar tasks.
-const SCHEMA_VERSION: i64 = 8;
+// 9: rebuild stored link targets so section fragments are not indexed as titles.
+const SCHEMA_VERSION: i64 = 9;
 const SCHEMA: &str = "
 CREATE TABLE notes (
   id     INTEGER PRIMARY KEY,
@@ -265,7 +265,7 @@ impl Index {
         for tag in parser::extract_tags(body).into_iter().filter(|_| !is_template) {
             tx.execute("INSERT INTO tags(note_id, tag) VALUES (?1, ?2)", params![id, title_key(&tag)])?;
         }
-        for target in parser::extract_links(body) {
+        for target in parser::extract_note_links(body, &file.title) {
             tx.execute("INSERT INTO links(source_id, target_title) VALUES (?1, ?2)", params![id, title_key(&target)])?;
         }
         if !is_template {

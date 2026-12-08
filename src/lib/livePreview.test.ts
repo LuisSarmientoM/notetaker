@@ -63,6 +63,13 @@ describe('live inline decorations', () => {
   })
 })
 
+it('carries section destinations and never double-decorates embeds as wiki links', () => {
+  const state = editor('\n[[ Nota # Sección ]] [[#Local]] ![[Nota#Sección]]')
+  expect(inline(state).wikiLinks.map(({ title, section }) => [title, section])).toEqual([
+    ['Nota', 'Sección'], ['', 'Local'],
+  ])
+})
+
 describe('live task checkboxes', () => {
   it.each([
     ['- [ ]', { mark: 3, checked: false, text: '' }],
@@ -109,6 +116,24 @@ describe('live block widgets', () => {
       { from: doc.indexOf(code), to: doc.indexOf(code) + code.length, kind: 'code', source: code },
       { from: doc.indexOf(table), to: doc.indexOf(table) + table.length, kind: 'table', source: table },
       { from: doc.length, to: doc.length, kind: 'image', source: '![foto](../attachments/a.png)' },
+    ])
+  })
+
+  it('renders standalone embeds as blocks away from the cursor, but not inside code', () => {
+    const source = '![[Nota#Sección]]'
+    const state = editor(`active\n\n${source}\n\n~~~\n![[Ignored]]\n~~~`)
+    expect(collectBlocks(state).map(({ kind, source }) => [kind, source])).toEqual([
+      ['embed', source], ['code', '~~~\n![[Ignored]]\n~~~'],
+    ])
+    expect(collectBlocks(state.update({ selection: { anchor: 8 } }).state).map(({ kind }) => kind)).toEqual(['code'])
+  })
+
+  it('shows mixed-line embeds below their source without treating them as Markdown images', () => {
+    const state = editor('active\n\nbefore ![[One]] and ![[Two]](url)\n\n`![[Not an embed]]`\n\n![photo](a.png)')
+    expect(collectBlocks(state)).toEqual([
+      { from: state.doc.line(3).to, to: state.doc.line(3).to, kind: 'embed', source: '![[One]]' },
+      { from: state.doc.line(3).to, to: state.doc.line(3).to, kind: 'embed', source: '![[Two]]' },
+      { from: state.doc.length, to: state.doc.length, kind: 'image', source: '![photo](a.png)' },
     ])
   })
 

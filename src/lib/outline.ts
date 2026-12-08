@@ -14,3 +14,23 @@ export function noteOutline(markdown: string): OutlineHeading[] {
   }
   return headings
 }
+
+function sectionIndex(headings: readonly OutlineHeading[], section: string) {
+  const key = section.trim().toLowerCase()
+  return headings.findIndex(({ text }) => text.toLowerCase() === key)
+}
+
+export function findSection(markdown: string, section: string) {
+  const headings = noteOutline(markdown)
+  return headings[sectionIndex(headings, section)]
+}
+
+export function sectionMarkdown(markdown: string, section: string) {
+  const headings = noteOutline(markdown)
+  const index = sectionIndex(headings, section)
+  if (index < 0) return
+  const heading = headings[index]
+  const end = headings.slice(index + 1).find(({ level }) => level <= heading.level)
+  const lines = markdown.match(/[^\r\n]*(?:\r\n|[\r\n]|$)/gu) ?? []
+  return lines.slice(heading.line - 1, end && end.line - 1).join('')
+}

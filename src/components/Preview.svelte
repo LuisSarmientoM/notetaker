@@ -2,22 +2,25 @@
   import { on } from 'svelte/events'
   import { openUrl } from '@tauri-apps/plugin-opener'
   import { highlightVersion } from '../lib/codeHighlight'
+  import { embedVersion } from '../lib/embeds'
   import { renderNoteMarkdown } from '../lib/markdown'
 
-  let { content, titles, vaultRoot, noteFolder, onNote, onTag, onError }: {
+  let { content, titles, vaultRoot, noteFolder, noteTitle, onNote, onTag, onError }: {
     content: string
     titles: ReadonlySet<string>
     vaultRoot: string
     noteFolder: string
-    onNote: (title: string) => void
+    noteTitle: string
+    onNote: (title: string, section?: string) => void
     onTag: (tag: string) => void
     onError: (error: unknown) => void
   } = $props()
 
-  // Redraw once a code block's grammar finishes loading.
+  // Redraw once a code grammar or an embedded note finishes loading.
   const html = $derived.by(() => {
     void $highlightVersion
-    return renderNoteMarkdown(content, titles, vaultRoot, noteFolder)
+    void $embedVersion
+    return renderNoteMarkdown(content, titles, vaultRoot, noteFolder, noteTitle)
   })
 
   function follow(event: MouseEvent) {
@@ -25,7 +28,7 @@
     const anchor = event.target.closest('a')
     if (!anchor || !event.currentTarget.contains(anchor)) return
     event.preventDefault()
-    if (anchor.dataset.noteTitle) onNote(anchor.dataset.noteTitle)
+    if (anchor.dataset.noteTitle) onNote(anchor.dataset.noteTitle, anchor.dataset.noteSection)
     else if (anchor.dataset.noteTag) onTag(anchor.dataset.noteTag)
     else {
       const href = anchor.getAttribute('href') ?? ''

@@ -16,7 +16,8 @@
   import NoteTabs from './components/NoteTabs.svelte'
   import OutlinePanel from './components/OutlinePanel.svelte'
   import { api } from './lib/api'
-  import type { NoteDoc, TaskHit } from './lib/api'
+  import type { NoteDoc, TaskHit, VaultChange } from './lib/api'
+  import { invalidateEmbeds } from './lib/embeds'
   import { parseEditorMode } from './lib/livePreview'
   import type { EditorMode } from './lib/livePreview'
   import { formatShortcut, generalShortcuts, shortcutForEvent, shortcutModifier } from './lib/shortcuts'
@@ -24,7 +25,7 @@
   import { folderAncestors } from './lib/tree'
   import { addNoteTab, closeNoteTabs, navigateNoteTab, noteTabId, renameNoteTabs } from './lib/noteTabs'
   import type { NoteTab } from './lib/noteTabs'
-  import { noteOutline } from './lib/outline'
+  import { findSection, noteOutline } from './lib/outline'
 
   let vault = $state<string | null>(null)
   let loading = $state(true)
@@ -228,6 +229,7 @@
     saving = true
     try {
       await write
+      if (vault !== null) invalidateEmbeds(vault, [note.title])
       const updated = new Date().toISOString()
       activeNote.update((current) => current?.title === note.title
         ? { ...current, savedContent: note.content, meta: { ...current.meta, updated, updated_by: 'app' } }
@@ -356,6 +358,7 @@
       let title = typeof target === 'string' ? target : await target()
       if (typeof target !== 'string') {
         // The command returns only a title, regardless of whether it created the note.
+        if (vault !== null) invalidateEmbeds(vault, [title])
         refresh()
         if (activeTitle && titleKey(activeTitle) === titleKey(title)) return
       }
@@ -366,12 +369,24 @@
         if (existing) title = existing.title
         else {
           title = await api.createNote(title)
+          if (vault !== null) invalidateEmbeds(vault, [title])
           refresh()
         }
       }
       showInCurrentTab(await api.readNote(title))
       creating = false
     })
+  }
+
+  async function followNote(title: string, section?: string) {
+    if (busy) return
+    const target = title || get(activeNote)?.title
+    if (!target) return
+    if (!isActiveNote(target)) await selectNote(target, true)
+    const note = get(activeNote)
+    if (!section || !note || titleKey(note.title) !== titleKey(target)) return
+    const heading = findSection(note.content, section)
+    if (heading) jumpToBodyLine(heading.line)
   }
 
   // Templates always open in their own tab, so the current note stays where it is.
@@ -414,6 +429,7 @@
     void runAction(async () => {
       await flushSave()
       const created = await api.createNote(title, template)
+      if (vault !== null) invalidateEmbeds(vault, [created])
       refresh()
       showInCurrentTab(await api.readNote(created))
       creating = false
@@ -433,6 +449,8 @@
     return runAction(async () => {
       await flushSave()
       const renamed = await api.renameNote(title, destination)
+      // Rename can also change the bodies of other notes with links to this one.
+      if (vault !== null) invalidateEmbeds(vault)
       openTabs = renameNoteTabs(openTabs, title, renamed)
       refresh()
       const id = activeTabId
@@ -466,6 +484,7 @@
     void runAction(async () => {
       await flushSave()
       await api.deleteNote(title)
+      if (vault !== null) invalidateEmbeds(vault, [title])
       refresh()
       await removeNoteTabs(title)
     })
@@ -506,6 +525,7 @@
       try {
         await flushSave()
         await api.setTask(task.title, task.line, task.text, done)
+        if (vault !== null) invalidateEmbeds(vault, [task.title])
         refresh()
       } catch (problem) {
         failure = { problem }
@@ -531,8 +551,9 @@
     if (focusLine?.nonce === nonce) focusLine = null
   }
 
-  function onVaultChange() {
+  function onVaultChange({ changed, removed }: VaultChange) {
     if (vault === null) return
+    invalidateEmbeds(vault, [...changed, ...removed])
     refresh()
     if (busy) deferredReload = true
     else void reloadActive()
@@ -721,11 +742,11 @@
                 </form>
                 {#if editorMode === 'preview'}
                   <Preview content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
-                    onNote={(title) => selectNote(title, true)} onTag={(tag) => openSearch(`t:${tag} `)} onError={showError} />
+                    noteTitle={$activeNote.title} onNote={followNote} onTag={(tag) => openSearch(`t:${tag} `)} onError={showError} />
                 {:else}
-                  <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
+                  <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder} noteTitle={$activeNote.title}
                     locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
-                    onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
+                    onNote={followNote} onEdit={changeContent} onError={showError} />
                 {/if}
                 <Backlinks titles={references} onSelect={selectNote} />
               {/key}
