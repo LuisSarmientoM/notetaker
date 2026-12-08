@@ -18,6 +18,7 @@
   import { menuAnchor, opensContextMenu, type MenuEntry, type Point } from '../lib/contextMenu'
   import { toggleInline, toggleLine, type InlineFormat, type LineFormat } from '../lib/format'
   import { noteFolding } from '../lib/folding'
+  import { indentListItems, outdentListItems } from '../lib/lists'
   import { collectBlocks, collectInline, toggleTaskChange } from '../lib/livePreview'
   import { inlineMarks, renderNoteMarkdown, startsTag } from '../lib/markdown'
   import { notes, tags, titleKey } from '../lib/stores'
@@ -70,6 +71,13 @@
         else focused.focus({ preventScroll: true })
       },
     }
+  }
+
+  function listCommand(editor: EditorView, command: typeof indentListItems) {
+    const spec = !locked && command(editor.state)
+    if (!spec) return false
+    if (spec.changes) editor.dispatch(spec)
+    return true
   }
 
   function canEdit(editor: EditorView) {
@@ -421,7 +429,12 @@
         editorMode.of(modeExtensions),
         noteFolding(),
         autocompletion({ override: [source], activateOnTyping: true, defaultKeymap: false }),
-        Prec.highest(keymap.of([...completionKeymap, { key: 'Tab', run: acceptCompletion }])),
+        Prec.highest(keymap.of([
+          ...completionKeymap,
+          { key: 'Tab', run: acceptCompletion },
+          { key: 'Tab', run: (editor) => listCommand(editor, indentListItems) },
+          { key: 'Shift-Tab', run: (editor) => listCommand(editor, outdentListItems) },
+        ])),
         syntaxHighlighting(noteHighlight),
         theme,
         EditorView.lineWrapping,

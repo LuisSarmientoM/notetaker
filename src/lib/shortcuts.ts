@@ -26,6 +26,7 @@ export const shortcutGroups = [
       { key: 'Tab', description: 'Aceptar la sugerencia' },
       { key: 'Pegar imagen', description: 'Guardar la imagen en attachments/' },
       { key: '▾ en el margen', description: 'Plegar o desplegar una sección o una lista' },
+      { key: 'Tab/⇧Tab en listas', description: 'Anidar o desanidar el elemento con sus subelementos' },
     ],
   },
   {
