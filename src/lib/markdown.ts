@@ -31,6 +31,7 @@ type RenderContext = {
   titles: ReadonlySet<string>
   vaultRoot: string
   chain: readonly string[]
+  headingLine?: number
   // Image paths in an embed are relative to the embedded note, not its host.
   embedFolders: string[]
 }
@@ -57,6 +58,16 @@ md.inline.ruler.before('link', 'note_tag', (state, silent) => {
   state.pos += match[0].length
   return true
 })
+
+md.renderer.rules.heading_open = (tokens, index, options, env, renderer) => {
+  const context = env as RenderContext | undefined
+  const token = tokens[index]
+  if (context?.chain.length === 1 && token.map && token.map[0] + 1 === context.headingLine) {
+    token.attrSet('data-note-heading', String(context.headingLine))
+    token.attrSet('tabindex', '-1')
+  }
+  return renderer.renderToken(tokens, index, options)
+}
 
 const escape = md.utils.escapeHtml
 function destination(title: string, section?: string) {
@@ -150,22 +161,22 @@ md.core.ruler.after('inline', 'layout_note_references', (state) => {
   state.tokens = tokens
 })
 
-export function renderNoteMarkdown(source: string, titles: ReadonlySet<string>, vaultRoot: string, noteFolder: string, noteTitle: string) {
+export function renderNoteMarkdown(source: string, titles: ReadonlySet<string>, vaultRoot: string, noteFolder: string, noteTitle: string, headingLine?: number) {
   return renderMarkdown(source, titles, (src, folder) => {
     const path = resolveImageSrc(src, vaultRoot, folder ?? noteFolder)
     return path === null ? null : convertFileSrc(path)
-  }, vaultRoot, noteTitle)
+  }, vaultRoot, noteTitle, headingLine)
 }
 
 export function renderMarkdown(
   source: string, titles: ReadonlySet<string>, imageUrl: (src: string, folder?: string) => string | null,
-  vaultRoot = '', noteTitle = '',
+  vaultRoot = '', noteTitle = '', headingLine?: number,
 ) {
   const embedFolders: string[] = []
-  const safe = DOMPurify.sanitize(md.render(source, { titles, vaultRoot, chain: [noteTitle], embedFolders }), {
+  const safe = DOMPurify.sanitize(md.render(source, { titles, vaultRoot, chain: [noteTitle], embedFolders, headingLine }), {
     USE_PROFILES: { html: true },
     ALLOW_DATA_ATTR: false,
-    ADD_ATTR: ['data-note-title', 'data-note-section', 'data-note-tag', 'data-embed-folder'],
+    ADD_ATTR: ['data-note-title', 'data-note-section', 'data-note-tag', 'data-embed-folder', 'data-note-heading'],
     RETURN_DOM_FRAGMENT: true,
   })
   if (!safe) return ''

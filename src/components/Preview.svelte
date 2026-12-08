@@ -4,14 +4,16 @@
   import { highlightVersion } from '../lib/codeHighlight'
   import { embedVersion } from '../lib/embeds'
   import { renderNoteMarkdown } from '../lib/markdown'
+  import { linkPane, type NoteLinkHandler } from '../lib/splitView'
 
-  let { content, titles, vaultRoot, noteFolder, noteTitle, onNote, onTag, onError }: {
+  let { content, titles, vaultRoot, noteFolder, noteTitle, onNote, onTag, onError, focusLine }: {
     content: string
     titles: ReadonlySet<string>
     vaultRoot: string
     noteFolder: string
     noteTitle: string
-    onNote: (title: string, section?: string) => void
+    focusLine?: { line: number; nonce: number } | null
+    onNote: NoteLinkHandler
     onTag: (tag: string) => void
     onError: (error: unknown) => void
   } = $props()
@@ -20,7 +22,19 @@
   const html = $derived.by(() => {
     void $highlightVersion
     void $embedVersion
-    return renderNoteMarkdown(content, titles, vaultRoot, noteFolder, noteTitle)
+    return renderNoteMarkdown(content, titles, vaultRoot, noteFolder, noteTitle, focusLine?.line)
+  })
+
+  let host = $state<HTMLDivElement>()
+  let focusedNonce: number | undefined
+  $effect(() => {
+    void html
+    if (!focusLine || focusedNonce === focusLine.nonce) return
+    const heading = host?.querySelector<HTMLElement>('[data-note-heading]')
+    if (!heading) return
+    focusedNonce = focusLine.nonce
+    heading.focus({ preventScroll: true })
+    heading.scrollIntoView({ block: 'start' })
   })
 
   function follow(event: MouseEvent) {
@@ -28,7 +42,7 @@
     const anchor = event.target.closest('a')
     if (!anchor || !event.currentTarget.contains(anchor)) return
     event.preventDefault()
-    if (anchor.dataset.noteTitle) onNote(anchor.dataset.noteTitle, anchor.dataset.noteSection)
+    if (anchor.dataset.noteTitle) onNote(anchor.dataset.noteTitle, anchor.dataset.noteSection, linkPane(event))
     else if (anchor.dataset.noteTag) onTag(anchor.dataset.noteTag)
     else {
       const href = anchor.getAttribute('href') ?? ''
@@ -38,6 +52,6 @@
 </script>
 
 <!-- The generated anchors retain native keyboard activation. -->
-<div class="preview" {@attach (element) => on(element, 'click', follow)}>
+<div class="preview" bind:this={host} {@attach (element) => on(element, 'click', follow)}>
   {@html html}
 </div>

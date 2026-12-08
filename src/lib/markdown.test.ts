@@ -43,3 +43,12 @@ it('separates a mixed paragraph around embed blocks without invalid paragraph ne
   expect(html).toMatch(/^<p>Before <\/p>\n<div class="note-embed"/u)
   expect(html).toMatch(/<\/div>\n<p> after<\/p>\n$/u)
 })
+
+it('marks only the requested host heading for a reading-pane jump', () => {
+  renderNoteMarkdown('# Host\n\n![[B]]\n\n## Target', new Set(), '/fixture', '', 'Host', 5)
+  const html = sanitize.mock.calls[0][0] as string
+  expect(html).toContain('<h1>Host</h1>')
+  expect(html).toContain('<h2>Included</h2>')
+  expect(html).toContain('<h2 data-note-heading="5" tabindex="-1">Target</h2>')
+  expect(sanitize.mock.calls[0][1].ADD_ATTR).toContain('data-note-heading')
+})

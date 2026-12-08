@@ -1,5 +1,7 @@
 <script lang="ts">
-  let { titles, onSelect }: { titles: string[]; onSelect: (title: string) => void } = $props()
+  import { linkPane, type NoteLinkHandler } from '../lib/splitView'
+
+  let { titles, onSelect }: { titles: string[]; onSelect: NoteLinkHandler } = $props()
 </script>
 
 <details>
@@ -7,7 +9,7 @@
   {#if titles.length}
     <ul>
       {#each titles as title (title)}
-        <li><button type="button" onclick={() => onSelect(title)}>{title}</button></li>
+        <li><button type="button" onclick={(event) => onSelect(title, undefined, linkPane(event))}>{title}</button></li>
       {/each}
     </ul>
   {/if}

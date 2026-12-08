@@ -29,6 +29,8 @@
   import { notes, tags, titleKey } from '../lib/stores'
   import ContextMenu from './ContextMenu.svelte'
 
+  import { linkPane, type NoteLinkHandler } from '../lib/splitView'
+
   let { content, titles, vaultRoot, noteFolder, noteTitle, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
     content: string
     titles: ReadonlySet<string>
@@ -38,7 +40,7 @@
     focusLine?: { line: number; nonce: number } | null
     onFocusedLine?: (nonce: number) => void
     noteTitle: string
-    onNote: (title: string, section?: string) => void
+    onNote: NoteLinkHandler
     onEdit: (content: string) => void
     onError: (error: unknown) => void
   } = $props()
@@ -322,7 +324,7 @@
         element.addEventListener('click', (event) => {
           event.preventDefault()
           const link = noteLinkTarget(event, 'a[data-note-title]', true)
-          if (link) onNote(link.title, link.section)
+          if (link) onNote(link.title, link.section, linkPane(event))
           else if (!(event.target instanceof Element && event.target.closest('a'))) reveal()
         })
         element.addEventListener('keydown', (event) => {
@@ -565,7 +567,7 @@
     click(event) {
       const link = noteLinkTarget(event, '.cm-live-wiki')
       if (!link) return false
-      onNote(link.title, link.section)
+      onNote(link.title, link.section, linkPane(event))
       return true
     },
   })

@@ -7,6 +7,7 @@ export const generalShortcuts = {
   preview: { key: 'e', description: 'Alternar entre vista en vivo y lectura' },
   sidebar: { key: 'b', description: 'Mostrar u ocultar la barra lateral' },
   outline: { key: 'Shift+O', description: 'Esquema de la nota' },
+  split: { key: '\\', description: 'Dividir la vista' },
   daily: { key: 'd', description: 'Nota del día' },
   calendar: { key: 'Shift+C', description: 'Calendario' },
   tasks: { key: 't', description: 'Tareas' },

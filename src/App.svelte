@@ -23,7 +23,9 @@
   import { parseEditorMode } from './lib/livePreview'
   import type { EditorMode } from './lib/livePreview'
   import { formatShortcut, generalShortcuts, shortcutForEvent, shortcutModifier } from './lib/shortcuts'
-  import { activeNote, notes, tags, titleKey } from './lib/stores'
+  import { notes, tags, titleKey, type ActiveNote } from './lib/stores'
+  import { createNotePane } from './lib/notePane'
+  import { parseSplitView, type PaneSide, type SplitView } from './lib/splitView'
   import { folderAncestors } from './lib/tree'
   import { addNoteTab, closeNoteTabs, navigateNoteTab, noteTabId, renameNoteTabs } from './lib/noteTabs'
   import type { NoteTab } from './lib/noteTabs'
@@ -33,8 +35,31 @@
   let loading = $state(true)
   let busy = $state(false)
   let error = $state('')
-  let saveError = $state('')
-  let saving = $state(false)
+  const paneIO = {
+    read: api.readNote, write: api.saveNote, locked: () => busy,
+    onSaved(title: string) {
+      if (vault !== null) invalidateEmbeds(vault, [title])
+      refresh()
+    },
+  }
+  const mainPane = createNotePane(paneIO)
+  const rightPane = createNotePane(paneIO)
+  const { note: activeNote, status: mainStatus } = mainPane
+  const { note: rightNote, status: rightStatus } = rightPane
+  const splitStorageKey = 'notetaker:split-view'
+  let split = $state.raw(readSplit())
+  let activePane = $state<PaneSide>('main')
+  let rightMode = $state<EditorMode>('preview')
+  let rightFocusLine = $state<{ line: number; nonce: number } | null>(null)
+  let splitToggleButton = $state<HTMLButtonElement>()
+  let rightRegion = $state<HTMLElement>()
+  let rightReferences = $state<string[]>([])
+  const rightTitle = $derived($rightNote?.title ?? null)
+  const mirrored = $derived(sameTitle($activeNote, $rightNote))
+  const rightDisplay = $derived(mirrored ? $activeNote : $rightNote)
+  const splitLabel = $derived(split.open ? 'Cerrar vista dividida' : generalShortcuts.split.description)
+  const rightSaveLabel = $derived($rightStatus.saving ? 'Guardando…'
+    : $rightNote?.content !== $rightNote?.savedContent ? 'Sin guardar' : 'Guardado')
   const editorModeKey = 'notetaker:editor-mode'
   let editorMode = $state(readEditorMode())
   const sidebarStorageKey = 'notetaker:sidebar-collapsed'
@@ -76,7 +101,7 @@
   const outline = $derived($activeNote ? noteOutline($activeNote.content) : [])
   const knownTitles = $derived(new Set($notes.map(({ title }) => titleKey(title))))
   const dirty = $derived($activeNote !== null && $activeNote.content !== $activeNote.savedContent)
-  const saveState = $derived(saving ? 'saving' : dirty ? 'dirty' : 'saved')
+  const saveState = $derived($mainStatus.saving ? 'saving' : dirty ? 'dirty' : 'saved')
   const saveLabel = $derived({ saving: 'Guardando…', dirty: 'Sin guardar', saved: 'Guardado' }[saveState])
   const metaDate = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' })
   const metaLine = $derived.by(() => {
@@ -90,10 +115,6 @@
   })
 
   let destroyed = false
-  let saveTimer: ReturnType<typeof setTimeout> | undefined
-  let pendingSave: Promise<void> | undefined
-  let reloadId = 0
-  let editVersion = 0
   let deferredReload = false
 
   function datedMeta(label: string, author: string | null, date: string) {
@@ -124,6 +145,23 @@
     try { localStorage.setItem(sidebarStorageKey, String(collapsed)) } catch { /* Storage is optional. */ }
   }
 
+
+  function readSplit(): SplitView {
+    try { return parseSplitView(localStorage.getItem(splitStorageKey)) } catch { return { open: false, title: null } }
+  }
+
+  function setSplit(value: SplitView) {
+    split = value
+    try { localStorage.setItem(splitStorageKey, JSON.stringify(value)) } catch { /* Storage is optional. */ }
+  }
+
+  function sameTitle(left: ActiveNote | null, right: ActiveNote | null) {
+    return !!left && !!right && titleKey(left.title) === titleKey(right.title)
+  }
+
+  function snapshot(note: ActiveNote): NoteDoc {
+    return { title: note.title, folder: note.folder, meta: note.meta, body: note.content }
+  }
 
   function readOutlineOpen() {
     try { return localStorage.getItem(outlineStorageKey) === 'true' } catch { return false }
@@ -156,12 +194,18 @@
     void api.onVaultChange(onVaultChange).then(track).catch(showError)
     void api.onPinsChange(() => { pinsVersion += 1 }).then(track).catch(showError)
     void api.onTabShortcut(tabShortcut).then(track).catch(showError)
-    void api.getVault().then((path) => {
-      if (!destroyed) vault = path
+    void api.getVault().then(async (path) => {
+      if (destroyed) return
+      vault = path
+      if (path !== null && split.open && split.title !== null) {
+        const title = split.title
+        await runAction(() => loadRememberedRight(title))
+      }
     }).catch(showError).finally(() => { loading = false })
     return () => {
       destroyed = true
-      clearTimeout(saveTimer)
+      mainPane.dispose()
+      rightPane.dispose()
       for (const stop of unsubscribers) stop()
     }
   })
@@ -208,10 +252,22 @@
     return () => { current = false }
   })
 
+  $effect(() => {
+    const title = rightTitle
+    if (title === null) return
+    void refreshVersion
+    let current = true
+    void api.backlinks(title).then((titles) => { if (current) rightReferences = titles })
+      .catch((problem) => { if (current) showError(problem) })
+    return () => { current = false }
+  })
+
   async function runAction(action: () => Promise<void>) {
     if (busy) return
     busy = true
-    reloadId += 1
+    const interruptedMain = mainPane.invalidateRead()
+    const interruptedRight = rightPane.invalidateRead()
+    deferredReload ||= interruptedMain || interruptedRight
     error = ''
     try {
       await action()
@@ -221,7 +277,7 @@
       busy = false
       if (deferredReload) {
         deferredReload = false
-        void reloadActive()
+        void reloadPanes()
       }
     }
   }
@@ -236,55 +292,70 @@
     })
   }
 
-  function changeContent(content: string) {
-    const note = get(activeNote)
-    if (!note || busy || content === note.content) return
-    editVersion += 1
-    activeNote.set({ ...note, content })
-    clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => { void saveLatest().catch(() => {}) }, 500)
-  }
-
-  async function saveLatest() {
-    while (pendingSave) await pendingSave
-    const note = get(activeNote)
-    if (!note || note.content === note.savedContent) {
-      saveError = ''
-      return
-    }
-    const write = api.saveNote(note.title, note.content)
-    pendingSave = write
-    saving = true
-    try {
-      await write
-      if (vault !== null) invalidateEmbeds(vault, [note.title])
-      const updated = new Date().toISOString()
-      activeNote.update((current) => current?.title === note.title
-        ? { ...current, savedContent: note.content, meta: { ...current.meta, updated, updated_by: 'app' } }
-        : current)
-      saveError = ''
-      refresh()
-    } catch (problem) {
-      saveError = describe(problem)
-      throw problem
-    } finally {
-      pendingSave = undefined
-      saving = false
-    }
-  }
-
   async function flushSave() {
-    clearTimeout(saveTimer)
-    // saveLatest waits for any in-flight write before taking a fresh snapshot.
-    await saveLatest()
+    await mainPane.flush()
+    if (get(rightNote)) await rightPane.flush()
+  }
+
+  function setRightNote(doc: NoteDoc | null, open = split.open) {
+    if (get(rightNote)?.title !== doc?.title) {
+      rightReferences = []
+      rightFocusLine = null
+    }
+    rightPane.load(doc)
+    setSplit({ open, title: doc?.title ?? null })
+  }
+
+  async function loadRememberedRight(title: string) {
+    try {
+      const main = get(activeNote)
+      setRightNote(main && titleKey(title) === titleKey(main.title) ? snapshot(main) : await api.readNote(title))
+    } catch (problem) {
+      const list = await api.listNotes().catch(() => undefined)
+      if (!list || list.some((note) => titleKey(note.title) === titleKey(title))) throw problem
+      const main = get(activeNote)
+      setRightNote(main ? snapshot(main) : null)
+    }
+  }
+
+  function toggleSplit() {
+    return runAction(async () => {
+      if (split.open) {
+        await rightPane.flush()
+        if (rightRegion?.contains(document.activeElement)) splitToggleButton?.focus()
+        activePane = 'main'
+        rightPane.load(null)
+        rightReferences = []
+        rightFocusLine = null
+        setSplit({ ...split, open: false })
+      } else {
+        setSplit({ ...split, open: true })
+        rightMode = 'preview'
+        const title = split.title ?? get(activeNote)?.title
+        if (title) await loadRememberedRight(title)
+      }
+    })
+  }
+
+  function toggleRightMode() {
+    rightFocusLine = null
+    rightMode = rightMode === 'preview' ? 'live' : 'preview'
+  }
+
+  function editRight(content: string) {
+    if (!sameTitle(get(activeNote), get(rightNote))) rightPane.edit(content)
   }
 
   function setActiveTab(id: number | null, doc: NoteDoc | null) {
+    const main = get(activeNote)
+    // Navigation has already flushed drafts. Retain the latest mirror snapshot after switching away.
+    if (main && sameTitle(main, get(rightNote))) rightPane.load(snapshot(main))
     activeTabId = id
     references = []
     focusLine = null
     draftTitle = doc?.title ?? ''
-    activeNote.set(doc && { title: doc.title, folder: doc.folder, meta: doc.meta, content: doc.body, savedContent: doc.body })
+    mainPane.load(doc)
+    if (doc && split.open && split.title === null) setRightNote(doc)
   }
 
   function showInTab(id: number, doc: NoteDoc) {
@@ -379,8 +450,19 @@
     if (action === 'close-tab' && activeTabId !== null) void closeTab(activeTabId)
   }
 
+  async function resolveLinkTitle(title: string) {
+    // Use a fresh list: a note may have been created since the last refresh.
+    const list = await api.listNotes()
+    const existing = list.find((note) => titleKey(note.title) === titleKey(title))
+    if (existing) return existing.title
+    const created = await api.createNote(title)
+    if (vault !== null) invalidateEmbeds(vault, [created])
+    refresh()
+    return created
+  }
+
   function selectNote(target: string | (() => Promise<string>), createMissing = false) {
-    if (typeof target === 'string' && activeTitle && titleKey(activeTitle) === titleKey(target)) return
+    if (typeof target === 'string' && isActiveNote(target)) return
     return runAction(async () => {
       await flushSave()
       let title = typeof target === 'string' ? target : await target()
@@ -388,33 +470,57 @@
         // The command returns only a title, regardless of whether it created the note.
         if (vault !== null) invalidateEmbeds(vault, [title])
         refresh()
-        if (activeTitle && titleKey(activeTitle) === titleKey(title)) return
+        if (isActiveNote(title)) return
       }
-      if (createMissing) {
-        // Use a fresh list: a note may have been created since the last refresh.
-        const list = await api.listNotes()
-        const existing = list.find((note) => titleKey(note.title) === titleKey(title))
-        if (existing) title = existing.title
-        else {
-          title = await api.createNote(title)
-          if (vault !== null) invalidateEmbeds(vault, [title])
-          refresh()
-        }
-      }
+      if (createMissing) title = await resolveLinkTitle(title)
       showInCurrentTab(await api.readNote(title))
       creating = false
     })
   }
 
-  async function followNote(title: string, section?: string) {
+  async function followNote(title: string, section: string | undefined, pane: PaneSide, source: PaneSide = 'main') {
     if (busy) return
-    const target = title || get(activeNote)?.title
+    const origin = source === 'right' ? get(rightNote) : get(activeNote)
+    const target = title || origin?.title
     if (!target) return
+    if (pane === 'right') return openRight(target, section, true)
+    activePane = 'main'
     if (!isActiveNote(target)) await selectNote(target, true)
     const note = get(activeNote)
     if (!section || !note || titleKey(note.title) !== titleKey(target)) return
     const heading = findSection(note.content, section)
     if (heading) jumpToBodyLine(heading.line)
+  }
+
+  function followBacklink(title: string, _section: string | undefined, pane: PaneSide) {
+    if (pane === 'right') return openRight(title)
+    activePane = 'main'
+    return selectNote(title)
+  }
+
+  function openRight(target: string, section?: string, createMissing = false) {
+    return runAction(async () => {
+      const current = get(rightNote)
+      if (!current || titleKey(current.title) !== titleKey(target)) {
+        await rightPane.flush()
+        const main = get(activeNote)
+        const doc = main && titleKey(main.title) === titleKey(target)
+          ? snapshot(main) : await api.readNote(createMissing ? await resolveLinkTitle(target) : target)
+        if (!split.open) rightMode = 'preview'
+        setRightNote(doc, true)
+      }
+      await tick()
+      rightRegion?.focus({ preventScroll: true })
+      activePane = 'right'
+      const note = sameTitle(get(activeNote), get(rightNote)) ? get(activeNote) : get(rightNote)
+      if (!note || !section) return
+      const heading = findSection(note.content, section)
+      if (heading) rightFocusLine = { line: heading.line, nonce: ++focusNonce }
+    })
+  }
+
+  function clearRightFocusedLine(nonce: number) {
+    if (rightFocusLine?.nonce === nonce) rightFocusLine = null
   }
 
   // Templates always open in their own tab, so the current note stays where it is.
@@ -481,12 +587,21 @@
       if (vault !== null) invalidateEmbeds(vault)
       openTabs = renameNoteTabs(openTabs, title, renamed)
       refresh()
+      const right = get(rightNote)
+      const rightTarget = split.title !== null && titleKey(split.title) === titleKey(title) ? renamed : split.title
+      if (right) {
+        // The backend can rewrite links; don't expose the old snapshot as editable after a rename.
+        rightPane.load(null)
+        rightReferences = []
+        rightFocusLine = null
+      }
+      if (rightTarget !== split.title) setSplit({ ...split, title: rightTarget })
       const id = activeTabId
       if (id !== null && isActiveNote(title)) {
-        // Reopen the renamed tab from disk; the backend may have rewritten links in its body.
         setActiveTab(id, null)
         showInTab(id, await api.readNote(renamed))
       }
+      if (right && rightTarget !== null) await loadRememberedRight(rightTarget)
     })
   }
 
@@ -514,6 +629,7 @@
       await api.deleteNote(title)
       if (vault !== null) invalidateEmbeds(vault, [title])
       refresh()
+      if (split.title !== null && titleKey(split.title) === titleKey(title)) setRightNote(null)
       await removeNoteTabs(title)
     })
   }
@@ -577,7 +693,7 @@
       }
     })
     if (failure) throw failure.problem
-    await reloadActive()
+    await reloadPanes()
   }
 
   async function selectTask(task: TaskHit) {
@@ -601,33 +717,33 @@
     invalidateEmbeds(vault, [...changed, ...removed])
     refresh()
     if (busy) deferredReload = true
-    else void reloadActive()
+    else void reloadPanes()
   }
 
-  async function reloadActive() {
-    const request = ++reloadId
-    const note = get(activeNote)
-    if (!note || note.content !== note.savedContent || pendingSave) return
-    const version = editVersion
-    const stillCurrent = () => !destroyed && !busy && request === reloadId
-      && version === editVersion && get(activeNote) === note && !pendingSave
-    try {
-      const doc = await api.readNote(note.title)
-      if (stillCurrent() && (doc.body !== note.content || doc.folder !== note.folder
-        || doc.meta.source !== note.meta.source || doc.meta.created !== note.meta.created
-        || doc.meta.updated !== note.meta.updated || doc.meta.updated_by !== note.meta.updated_by)) {
-        activeNote.set({ ...note, folder: doc.folder, meta: doc.meta, content: doc.body, savedContent: doc.body })
-      }
-    } catch (problem) {
-      if (!stillCurrent()) return
-      // Check the current list rather than trusting an older removal event.
-      const list = await api.listNotes().catch(() => undefined)
-      if (!stillCurrent()) return
-      if (list && !list.some(({ title }) => titleKey(title) === titleKey(note.title))) {
-        await runAction(() => removeNoteTabs(note.title))
-      } else {
-        showError(problem)
-      }
+  function reloadPanes() {
+    const main = mainPane.reload((title, problem, stillCurrent) => handleReloadFailure('main', title, problem, stillCurrent))
+    if (sameTitle(get(activeNote), get(rightNote))) return main
+    return Promise.all([main,
+      rightPane.reload((title, problem, stillCurrent) => handleReloadFailure('right', title, problem, stillCurrent)),
+    ])
+  }
+
+  async function handleReloadFailure(side: PaneSide, title: string, problem: unknown, stillCurrent: () => boolean) {
+    // Check the current list rather than trusting an older removal event.
+    const list = await api.listNotes().catch(() => undefined)
+    if (!stillCurrent()) return
+    if (!list || list.some((note) => titleKey(note.title) === titleKey(title))) {
+      showError(problem)
+      return
+    }
+    if (side === 'right') {
+      setRightNote(null)
+    } else {
+      await runAction(async () => {
+        if (sameTitle(get(activeNote), get(rightNote))) setRightNote(null)
+        await removeNoteTabs(title)
+        if (get(rightNote)) deferredReload = true
+      })
     }
   }
 
@@ -648,12 +764,19 @@
       case 'newNote': void startNew(); break
       case 'sidebar': setSidebarCollapsed(!sidebarCollapsed); break
       case 'outline': if (!event.repeat) toggleOutline(); break
+      case 'split': if (!event.repeat) void toggleSplit(); break
       case 'search': openSearch(); break
       case 'daily': void openDaily(); break
       case 'tasks': openOverlay({ kind: 'tasks' }); break
       case 'calendar': openOverlay({ kind: 'calendar' }); break
       case 'help': openOverlay({ kind: 'help' }); break
-      case 'preview': if (activeTitle && !busy) toggleEditorMode(); break
+      case 'preview':
+        if (!busy) {
+          if (split.open && activePane === 'right') {
+            if (rightTitle) toggleRightMode()
+          } else if (activeTitle) toggleEditorMode()
+        }
+        break
     }
   }
 </script>
@@ -700,119 +823,172 @@
       onTasks={() => openOverlay({ kind: 'tasks' })} onReminders={() => openOverlay({ kind: 'reminders' })} onRename={focusRename}
       onMove={(title) => openOverlay({ kind: 'move', title })}
       onDelete={(title) => openOverlay({ kind: 'delete', title })} />
-    <main class="reading-pane">
-      <NoteTabs tabs={openTabs} {activeTabId} {busy} {modifier} onSelect={activateTab} onClose={closeTab} onNew={newTab} />
-      <div class="note-controls">
-        <button id="collapse-sidebar" type="button" class="link sidebar-toggle" bind:this={sidebarToggleButton}
-          onclick={() => setSidebarCollapsed(!sidebarCollapsed)} aria-label={sidebarToggleLabel}
-          title={`${sidebarToggleLabel} (${formatShortcut(generalShortcuts.sidebar.key, modifier)})`}
-          aria-controls="notes-sidebar" aria-expanded={!sidebarCollapsed}>{sidebarCollapsed ? '»' : '«'}</button>
-        {#if $activeNote}
-          <span class="save-status" data-state={saveState} title={saveLabel}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              {#if saveState === 'saving'}
-                <path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" />
-              {:else if saveState === 'dirty'}
-                <circle cx="12" cy="12" r="4" fill="currentColor" />
-              {:else}
-                <path d="M20 6 9 17l-5-5" />
-              {/if}
-            </svg>
-            <span class="visually-hidden" role="status">{saveLabel}</span>
-          </span>
-          {#if metaLine}
-            <span class="details">
-              <button type="button" class="link details-toggle" aria-label="Detalles" aria-describedby="note-meta">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 11v6m0-10v2" />
-                </svg>
-              </button>
-              <span id="note-meta" class="note-meta" role="tooltip">{metaLine}</span>
-            </span>
+    <main class="reading-pane" class:split-open={split.open}>
+      <section class="main-note-pane" aria-label="Panel principal"
+        onfocusin={() => { activePane = 'main' }} onpointerdown={() => { activePane = 'main' }}>
+        <NoteTabs tabs={openTabs} {activeTabId} {busy} {modifier} onSelect={activateTab} onClose={closeTab} onNew={newTab} />
+        <div class="note-controls">
+          <button id="collapse-sidebar" type="button" class="link sidebar-toggle" bind:this={sidebarToggleButton}
+            onclick={() => setSidebarCollapsed(!sidebarCollapsed)} aria-label={sidebarToggleLabel}
+            title={`${sidebarToggleLabel} (${formatShortcut(generalShortcuts.sidebar.key, modifier)})`}
+            aria-controls="notes-sidebar" aria-expanded={!sidebarCollapsed}>{sidebarCollapsed ? '»' : '«'}</button>
+          {#if split.open && activeTitle}
+            <span class="main-pane-title" aria-hidden="true" title={activeTitle}>{activeTitle}</span>
           {/if}
-          {@const modeShortcut = formatShortcut(generalShortcuts.preview.key, modifier)}
-          {@const modeLabel = editorMode === 'preview' ? 'Editar en vivo' : 'Ver en lectura'}
-          <!-- The icon shows the mode the button switches to: a pencil while reading, a sheet while editing. -->
-          <button type="button" class="link note-control-icon" aria-label={modeLabel} title={`${modeLabel} (${modeShortcut})`}
-            disabled={busy} onclick={toggleEditorMode}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              {#if editorMode === 'preview'}
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-              {:else}
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
-                <path d="M14 2v6h6M8 13h8M8 17h5" />
-              {/if}
-            </svg>
-          </button>
-          <button type="button" class="link note-control-icon" aria-label="Acciones de la nota" title="Acciones de la nota"
-            aria-haspopup="menu" aria-expanded={noteMenu !== null} aria-disabled={busy}
-            onclick={openNoteMenu} oncontextmenu={openNoteMenu} onkeydown={openNoteMenu}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <circle cx="3" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="13" cy="8" r="1.25" />
-            </svg>
-          </button>
-        {/if}
-        <button type="button" class="link note-control-icon" bind:this={outlineToggleButton}
-          aria-label={outlineToggleLabel} aria-expanded={outlineOpen} aria-controls={outlineOpen ? 'note-outline' : undefined}
-          title={`${outlineToggleLabel} (${formatShortcut(generalShortcuts.outline.key, modifier)})`} onclick={toggleOutline}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" aria-hidden="true">
-            <path d="M4 6h16M8 12h12M12 18h8" />
-          </svg>
-        </button>
-      </div>
-      <div class="column">
-        {#if error || saveError}<p class="error" role="alert">{saveError || error}</p>{/if}
-        {#if creating}
-          <form class="create" onsubmit={createNote}>
-            <label for="new-title">Nueva nota</label>
-            <div>
-              <input id="new-title" bind:this={newTitleInput} bind:value={newTitle} disabled={busy} placeholder="Título o carpeta/Título" />
-              {#if templates.length}
-                <select aria-label="Plantilla" bind:value={newTemplate} disabled={busy}>
-                  <option value="">Sin plantilla</option>
-                  {#each templates as name (name)}<option value={name}>{name}</option>{/each}
-                </select>
-              {/if}
-              <button class="accent" type="submit" disabled={busy}>Crear</button>
-              <button class="link" type="button" onclick={() => { creating = false }} disabled={busy}>Cancelar</button>
-            </div>
-          </form>
-        {/if}
-        {#each openTabs as { id } (id)}
-          {@const selected = activeTabId === id}
-          <div role="tabpanel" id={noteTabId('panel', id)} aria-labelledby={noteTabId('tab', id)} hidden={!selected}>
-            {#if $activeNote && selected}
-              {#key $activeNote.title}
-                <form onsubmit={renameNote}>
-                  <h1 class="visually-hidden">{$activeNote.title}</h1>
-                  <input class="title" aria-label="Título de la nota" bind:this={titleInput} bind:value={draftTitle} readonly={busy}
-                    title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
-                </form>
-                {#if editorMode === 'preview'}
-                  <Preview content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
-                    noteTitle={$activeNote.title} onNote={followNote} onTag={(tag) => openSearch(`t:${tag} `)} onError={showError} />
+          {#if $activeNote}
+            <span class="save-status" data-state={saveState} title={saveLabel}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                {#if saveState === 'saving'}
+                  <path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" />
+                {:else if saveState === 'dirty'}
+                  <circle cx="12" cy="12" r="4" fill="currentColor" />
                 {:else}
-                  <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder} noteTitle={$activeNote.title}
-                    locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
-                    onNote={followNote} onEdit={changeContent} onError={showError} />
+                  <path d="M20 6 9 17l-5-5" />
                 {/if}
-                <Backlinks titles={references} onSelect={selectNote} />
+              </svg>
+              <span class="visually-hidden" role="status">{saveLabel}</span>
+            </span>
+            {#if metaLine}
+              <span class="details">
+                <button type="button" class="link details-toggle" aria-label="Detalles" aria-describedby="note-meta">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 11v6m0-10v2" />
+                  </svg>
+                </button>
+                <span id="note-meta" class="note-meta" role="tooltip">{metaLine}</span>
+              </span>
+            {/if}
+            {@const modeShortcut = formatShortcut(generalShortcuts.preview.key, modifier)}
+            {@const modeLabel = editorMode === 'preview' ? 'Editar en vivo' : 'Ver en lectura'}
+            <!-- The icon shows the mode the button switches to: a pencil while reading, a sheet while editing. -->
+            <button type="button" class="link note-control-icon" aria-label={modeLabel} title={`${modeLabel} (${modeShortcut})`}
+              disabled={busy} onclick={toggleEditorMode}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                {#if editorMode === 'preview'}
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                {:else}
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+                  <path d="M14 2v6h6M8 13h8M8 17h5" />
+                {/if}
+              </svg>
+            </button>
+            <button type="button" class="link note-control-icon" aria-label="Acciones de la nota" title="Acciones de la nota"
+              aria-haspopup="menu" aria-expanded={noteMenu !== null} aria-disabled={busy}
+              onclick={openNoteMenu} oncontextmenu={openNoteMenu} onkeydown={openNoteMenu}>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="3" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="13" cy="8" r="1.25" />
+              </svg>
+            </button>
+          {/if}
+          <button type="button" class="link note-control-icon" bind:this={outlineToggleButton}
+            aria-label={outlineToggleLabel} aria-expanded={outlineOpen} aria-controls={outlineOpen ? 'note-outline' : undefined}
+            title={`${outlineToggleLabel} (${formatShortcut(generalShortcuts.outline.key, modifier)})`} onclick={toggleOutline}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" aria-hidden="true">
+              <path d="M4 6h16M8 12h12M12 18h8" />
+            </svg>
+          </button>
+          <button type="button" class="link note-control-icon" bind:this={splitToggleButton} aria-label={splitLabel}
+            aria-expanded={split.open} aria-controls={split.open ? 'split-note-pane' : undefined}
+            title={`${splitLabel} (${formatShortcut(generalShortcuts.split.key, modifier)})`}
+            aria-disabled={busy} onclick={toggleSplit}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 5v14" />
+            </svg>
+          </button>
+          {#if split.open && activeTabId !== null && $activeNote}
+            <button type="button" class="link" disabled={busy} aria-label="Cerrar nota del panel principal"
+              title="Cerrar nota del panel principal" onclick={() => activeTabId !== null && closeTab(activeTabId)}>×</button>
+          {/if}
+        </div>
+        <div class="column">
+          {#if error || $mainStatus.error}<p class="error" role="alert">{$mainStatus.error || error}</p>{/if}
+          {#if creating}
+            <form class="create" onsubmit={createNote}>
+              <label for="new-title">Nueva nota</label>
+              <div>
+                <input id="new-title" bind:this={newTitleInput} bind:value={newTitle} disabled={busy} placeholder="Título o carpeta/Título" />
+                {#if templates.length}
+                  <select aria-label="Plantilla" bind:value={newTemplate} disabled={busy}>
+                    <option value="">Sin plantilla</option>
+                    {#each templates as name (name)}<option value={name}>{name}</option>{/each}
+                  </select>
+                {/if}
+                <button class="accent" type="submit" disabled={busy}>Crear</button>
+                <button class="link" type="button" onclick={() => { creating = false }} disabled={busy}>Cancelar</button>
+              </div>
+            </form>
+          {/if}
+          {#each openTabs as { id } (id)}
+            {@const selected = activeTabId === id}
+            <div role="tabpanel" id={noteTabId('panel', id)} aria-labelledby={noteTabId('tab', id)} hidden={!selected}>
+              {#if $activeNote && selected}
+                {#key $activeNote.title}
+                  <form onsubmit={renameNote}>
+                    <h1 class="visually-hidden">{$activeNote.title}</h1>
+                    <input class="title" aria-label="Título de la nota" bind:this={titleInput} bind:value={draftTitle} readonly={busy}
+                      title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
+                  </form>
+                  {#if editorMode === 'preview'}
+                    <Preview content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
+                      noteTitle={$activeNote.title} onNote={followNote} onTag={(tag) => openSearch(`t:${tag} `)} onError={showError} />
+                  {:else}
+                    <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder} noteTitle={$activeNote.title}
+                      locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
+                      onNote={followNote} onEdit={mainPane.edit} onError={showError} />
+                  {/if}
+                  <Backlinks titles={references} onSelect={followBacklink} />
+                {/key}
+              {:else if selected && !creating}
+                <p class="empty">Selecciona una nota o crea una nueva.</p>
+                <button type="button" class="link" disabled={busy} onclick={() => openSearch()}>Buscar nota…</button>
+              {/if}
+            </div>
+          {/each}
+          {#if activeTabId === null && !creating}
+            <p class="empty">Selecciona una nota o crea una nueva.</p>
+          {/if}
+        </div>
+      </section>
+      {#if split.open}
+        <section id="split-note-pane" class="right-note-pane" aria-label="Panel secundario" tabindex="-1" bind:this={rightRegion}
+          onfocusin={() => { activePane = 'right' }} onpointerdown={() => { activePane = 'right' }}>
+          <header class="right-header">
+            <h2>{rightDisplay?.title ?? 'Panel secundario'}</h2>
+            {#if rightDisplay}
+              <span class="right-status" role="status">{mirrored ? 'Solo lectura' : rightSaveLabel}</span>
+              <button type="button" class="link" disabled={busy} onclick={toggleRightMode}>
+                {rightMode === 'preview' ? 'Vista en vivo' : 'Lectura'}
+              </button>
+            {/if}
+            <button type="button" class="link" aria-disabled={busy} aria-label="Cerrar panel secundario"
+              title="Cerrar panel secundario" onclick={toggleSplit}>×</button>
+          </header>
+          <div class="column">
+            {#if $rightStatus.error}<p class="error" role="alert">{$rightStatus.error}</p>{/if}
+            {#if rightDisplay}
+              {#key rightDisplay.title}
+                {@const onNote = (title: string, section: string | undefined, pane: PaneSide) => followNote(title, section, pane, 'right')}
+                {#if rightMode === 'preview'}
+                  <Preview content={rightDisplay.content} titles={knownTitles} vaultRoot={vault} noteFolder={rightDisplay.folder}
+                    noteTitle={rightDisplay.title} focusLine={rightFocusLine} {onNote} onTag={(tag) => openSearch(`t:${tag} `)} onError={showError} />
+                {:else}
+                  <Editor content={rightDisplay.content} titles={knownTitles} vaultRoot={vault} noteFolder={rightDisplay.folder}
+                    noteTitle={rightDisplay.title} locked={busy || mirrored} focusLine={rightFocusLine}
+                    onFocusedLine={clearRightFocusedLine} {onNote} onEdit={editRight} onError={showError} />
+                {/if}
+                <Backlinks titles={rightReferences} onSelect={followBacklink} />
               {/key}
-            {:else if selected && !creating}
-              <p class="empty">Selecciona una nota o crea una nueva.</p>
-              <button type="button" class="link" disabled={busy} onclick={() => openSearch()}>Buscar nota…</button>
+            {:else}
+              <p class="empty">Abre un enlace aquí con {modifier}+clic.</p>
             {/if}
           </div>
-        {/each}
-        {#if activeTabId === null && !creating}
-          <p class="empty">Selecciona una nota o crea una nueva.</p>
-        {/if}
-      </div>
+        </section>
+      {/if}
     </main>
     {#if outlineOpen}
       <div id="note-outline" class="outline-pane">
@@ -863,7 +1039,19 @@
   .workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
   .workspace.outline-open { grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--outline-width); }
   .workspace.sidebar-collapsed.outline-open { grid-template-columns: minmax(0, 1fr) var(--outline-width); }
-  .reading-pane { grid-area: 1 / 2 / span 2; position: relative; overflow: auto; }
+  .reading-pane { grid-area: 1 / 2 / span 2; display: grid; min-width: 0; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .reading-pane.split-open { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .main-note-pane, .right-note-pane { position: relative; overflow: auto; }
+  .right-note-pane { border-inline-start: 1px solid var(--border); }
+  .right-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.75rem; border-bottom: 1px solid var(--border); }
+  .right-header h2 { flex: 1 0 5rem; min-width: 0; overflow-wrap: anywhere; margin: 0; font-size: 1rem; }
+  .right-status { color: var(--text-muted); font-size: 0.8rem; }
+  .split-open .column { padding: clamp(0.65rem, 2.5vw, 2rem); }
+  .main-pane-title { flex: 1 1 5rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 899px) {
+    .reading-pane.split-open { grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr); }
+    .right-note-pane { border-inline-start: none; border-block-start: 1px solid var(--border); }
+  }
   .sidebar-collapsed .reading-pane { grid-area: 1 / 1; }
   .outline-pane { grid-area: 1 / 3 / span 2; display: grid; }
   .sidebar-collapsed .outline-pane { grid-area: 1 / 2 / span 2; }
