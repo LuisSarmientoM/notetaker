@@ -30,7 +30,7 @@ impl Fixture {
     }
 
     fn filename(&self, now: DateTime<Utc>) -> String {
-        format!("{}{}.tar.gz", backup::archive_prefix(&self.vault).unwrap(), now.format("%Y-%m-%d_%H%M%S"))
+        format!("{}{}.tar.gz", backup::archive_prefix(&self.vault).unwrap(), now.format("%Y-%m-%d_%H%M%S%.3f"))
     }
 }
 
@@ -51,7 +51,7 @@ fn backup_is_due_if_missing_or_at_least_24_hours_old() {
 }
 
 #[test]
-fn backup_round_trips_vault_data_but_not_trash_or_index() {
+fn backup_round_trips_vault_data_but_not_trash() {
     let f = Fixture::new();
     let included: &[(&str, &[u8])] = &[
         ("note.md", b"# Note\n"),
@@ -60,14 +60,13 @@ fn backup_round_trips_vault_data_but_not_trash_or_index() {
         (".notetaker/recordatorios.md", b"- reminder\n"),
         (".notetaker/recurrentes.md", b"- recurring\n"),
         ("attachments/example.sqlite", b"not the app cache"),
+        ("exports/index-0123456789abcdef.sqlite", b"user export named like the app index"),
+        ("exports/index-0123456789abcdef.sqlite-wal", b"user wal"),
     ];
     for (name, bytes) in included {
         write(&f.vault.join(name), bytes);
     }
     fs::create_dir(f.vault.join("empty")).unwrap();
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        write(&f.vault.join(format!("cache/index-0123456789abcdef.sqlite{suffix}")), b"cache");
-    }
     write(&f.vault.join(".papelera/2026-06/deleted.md"), b"trash");
 
     let archive = backup::create(&f.vault, &f.backups, now()).unwrap();
@@ -82,7 +81,6 @@ fn backup_round_trips_vault_data_but_not_trash_or_index() {
     }
     assert!(restored.path().join("empty").is_dir());
     assert!(!restored.path().join(".papelera").exists());
-    assert_eq!(fs::read_dir(restored.path().join("cache")).unwrap().count(), 0);
 }
 
 #[test]
@@ -147,8 +145,8 @@ fn notes_backup_prints_the_created_archive_path() {
     assert!(archive.parent().unwrap().ends_with(Path::new(config::APP_IDENTIFIER).join("backups")));
     let filename = archive.file_name().unwrap().to_str().unwrap();
     let timestamp = filename.strip_prefix(&backup::archive_prefix(&f.vault).unwrap()).unwrap().strip_suffix(".tar.gz").unwrap();
-    assert_eq!(chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%d_%H%M%S")
-        .unwrap().format("%Y-%m-%d_%H%M%S").to_string(), timestamp);
+    assert_eq!(chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%d_%H%M%S%.3f")
+        .unwrap().format("%Y-%m-%d_%H%M%S%.3f").to_string(), timestamp);
     assert_eq!(fs::read_dir(archive.parent().unwrap()).unwrap().count(), 1);
     assert_eq!(fs::read_dir(&f.vault).unwrap().count(), 1);
 }
@@ -161,7 +159,7 @@ fn backup_retention_never_touches_another_vault_with_the_same_folder_name() {
     let twin_prefix = backup::archive_prefix(&twin).unwrap();
     assert_ne!(twin_prefix, backup::archive_prefix(&f.vault).unwrap());
     let twin_backups: Vec<_> = (1..=9)
-        .map(|days| f.backups.join(format!("{twin_prefix}{}.tar.gz", (now() - Duration::days(days)).format("%Y-%m-%d_%H%M%S"))))
+        .map(|days| f.backups.join(format!("{twin_prefix}{}.tar.gz", (now() - Duration::days(days)).format("%Y-%m-%d_%H%M%S%.3f"))))
         .collect();
     for path in &twin_backups {
         write(path, b"twin backup");
@@ -171,4 +169,35 @@ fn backup_retention_never_touches_another_vault_with_the_same_folder_name() {
     for path in &twin_backups {
         assert!(path.is_file(), "{} was deleted", path.display());
     }
+}
+
+#[test]
+fn backups_in_the_same_second_keep_both_and_never_overwrite() {
+    let f = Fixture::new();
+    write(&f.vault.join("note.md"), b"before");
+    let first = backup::create(&f.vault, &f.backups, now()).unwrap();
+    write(&f.vault.join("note.md"), b"after");
+    let second = backup::create(&f.vault, &f.backups, now() + Duration::milliseconds(1)).unwrap();
+    assert_ne!(first, second);
+    let original = fs::read(&first).unwrap();
+    let again = backup::create(&f.vault, &f.backups, now()).unwrap_err();
+    assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&first).unwrap(), original);
+    assert_eq!(fs::read_dir(&f.backups).unwrap().count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn backup_preserves_symbolic_links() {
+    let f = Fixture::new();
+    write(&f.vault.join("real/note.md"), b"real");
+    std::os::unix::fs::symlink("real/note.md", f.vault.join("linked.md")).unwrap();
+    std::os::unix::fs::symlink("real", f.vault.join("linked-dir")).unwrap();
+    let archive = backup::create(&f.vault, &f.backups, now()).unwrap();
+    let restored = tempdir().unwrap();
+    tar::Archive::new(GzDecoder::new(fs::File::open(archive).unwrap()))
+        .unpack(restored.path()).unwrap();
+    assert_eq!(fs::read_link(restored.path().join("linked.md")).unwrap(), Path::new("real/note.md"));
+    assert_eq!(fs::read_link(restored.path().join("linked-dir")).unwrap(), Path::new("real"));
+    assert_eq!(fs::read(restored.path().join("linked.md")).unwrap(), b"real");
 }
