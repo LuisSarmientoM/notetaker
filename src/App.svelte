@@ -9,6 +9,7 @@
   import CalendarPanel from './components/CalendarPanel.svelte'
   import ShortcutsHelp from './components/ShortcutsHelp.svelte'
   import Editor from './components/Editor.svelte'
+  import Preview from './components/Preview.svelte'
   import Backlinks from './components/Backlinks.svelte'
   import ConfirmDialog from './components/ConfirmDialog.svelte'
   import MoveDialog from './components/MoveDialog.svelte'
@@ -33,8 +34,6 @@
   let editorMode = $state(readEditorMode())
   const sidebarStorageKey = 'notetaker:sidebar-collapsed'
   let sidebarCollapsed = $state(readSidebarCollapsed())
-  const detailsStorageKey = 'notetaker:note-details-visible'
-  let detailsVisible = $state(readDetailsVisible())
   let sidebarToggleButton = $state<HTMLButtonElement>()
   const sidebarToggleLabel = $derived(sidebarCollapsed ? 'Mostrar barra lateral' : 'Ocultar barra lateral')
   type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'reminders' | 'calendar' | 'help' }
@@ -62,6 +61,8 @@
   const activeTitle = $derived($activeNote?.title ?? null)
   const knownTitles = $derived(new Set($notes.map(({ title }) => titleKey(title))))
   const dirty = $derived($activeNote !== null && $activeNote.content !== $activeNote.savedContent)
+  const saveState = $derived(saving ? 'saving' : dirty ? 'dirty' : 'saved')
+  const saveLabel = $derived({ saving: 'Guardando…', dirty: 'Sin guardar', saved: 'Guardado' }[saveState])
   const metaDate = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' })
   const metaLine = $derived.by(() => {
     if (!$activeNote) return ''
@@ -89,9 +90,13 @@
     try { return parseEditorMode(localStorage.getItem(editorModeKey)) } catch { return 'live' }
   }
 
-  function toggleEditorMode() {
-    editorMode = editorMode === 'source' ? 'live' : 'source'
+  function setEditorMode(next: EditorMode) {
+    editorMode = next
     try { localStorage.setItem(editorModeKey, editorMode) } catch { /* Storage is optional. */ }
+  }
+
+  function toggleEditorMode() {
+    setEditorMode(editorMode === 'preview' ? 'live' : 'preview')
   }
 
   function readSidebarCollapsed() {
@@ -104,14 +109,6 @@
     try { localStorage.setItem(sidebarStorageKey, String(collapsed)) } catch { /* Storage is optional. */ }
   }
 
-  function readDetailsVisible() {
-    try { return localStorage.getItem(detailsStorageKey) === 'true' } catch { return false }
-  }
-
-  function toggleDetails() {
-    detailsVisible = !detailsVisible
-    try { localStorage.setItem(detailsStorageKey, String(detailsVisible)) } catch { /* Storage is optional. */ }
-  }
 
   function describe(problem: unknown) {
     return problem instanceof Error ? problem.message : String(problem)
@@ -360,6 +357,18 @@
     })
   }
 
+  // Templates always open in their own tab, so the current note stays where it is.
+  function openTemplate(title: string) {
+    const open = openTabs.find((tab) => tab.title !== null && titleKey(tab.title) === titleKey(title))
+    if (open) return activateTab(open.id)
+    return runAction(async () => {
+      await flushSave()
+      const doc = await api.readNote(title)
+      showInTab(++nextTabId, doc)
+      creating = false
+    })
+  }
+
   function openDaily() {
     return selectNote(() => api.openDaily())
   }
@@ -391,6 +400,7 @@
       refresh()
       showInCurrentTab(await api.readNote(created))
       creating = false
+      if (editorMode === 'preview') setEditorMode('live')
     })
   }
 
@@ -493,6 +503,7 @@
     const isTargetActive = () => activeTitle !== null && titleKey(activeTitle) === titleKey(task.title)
     if (!isTargetActive()) await selectNote(task.title)
     if (isTargetActive() && overlay === null) {
+      if (editorMode === 'preview') setEditorMode('live')
       focusLine = { line: task.body_line, nonce: ++focusNonce }
     }
   }
@@ -598,7 +609,7 @@
 {:else}
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
     <Sidebar items={$notes} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
-      {busy} {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onSearch={openSearch}
+      {busy} {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onTemplate={openTemplate} onSearch={openSearch}
       onTasks={() => openOverlay({ kind: 'tasks' })} onReminders={() => openOverlay({ kind: 'reminders' })} onRename={focusRename}
       onMove={(title) => openOverlay({ kind: 'move', title })}
       onDelete={(title) => openOverlay({ kind: 'delete', title })} />
@@ -610,19 +621,46 @@
           title={`${sidebarToggleLabel} (${formatShortcut(generalShortcuts.sidebar.key, modifier)})`}
           aria-controls="notes-sidebar" aria-expanded={!sidebarCollapsed}>{sidebarCollapsed ? '»' : '«'}</button>
         {#if $activeNote}
-          <span role="status">{saving ? 'Guardando…' : dirty ? 'Sin guardar' : 'Guardado'}</span>
+          <span class="save-status" data-state={saveState} title={saveLabel}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              {#if saveState === 'saving'}
+                <path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" />
+              {:else if saveState === 'dirty'}
+                <circle cx="12" cy="12" r="4" fill="currentColor" />
+              {:else}
+                <path d="M20 6 9 17l-5-5" />
+              {/if}
+            </svg>
+            <span class="visually-hidden" role="status">{saveLabel}</span>
+          </span>
           {#if metaLine}
-            <button type="button" class="link details-toggle" onclick={toggleDetails} aria-label="Detalles" title="Detalles"
-              aria-pressed={detailsVisible} aria-controls="note-meta">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 11v6m0-10v2" />
-              </svg>
-            </button>
+            <span class="details">
+              <button type="button" class="link details-toggle" aria-label="Detalles" aria-describedby="note-meta">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 11v6m0-10v2" />
+                </svg>
+              </button>
+              <span id="note-meta" class="note-meta" role="tooltip">{metaLine}</span>
+            </span>
           {/if}
-          <button type="button" class="link editor-mode" aria-pressed={editorMode === 'source'} disabled={busy}
-            title={`${generalShortcuts.preview.description} (${formatShortcut(generalShortcuts.preview.key, modifier)})`}
-            onclick={toggleEditorMode}>Fuente</button>
+          {@const modeShortcut = formatShortcut(generalShortcuts.preview.key, modifier)}
+          {@const modeLabel = editorMode === 'preview' ? 'Editar en vivo' : 'Ver en lectura'}
+          <!-- The icon shows the mode the button switches to: a pencil while reading, a sheet while editing. -->
+          <button type="button" class="link editor-mode" aria-label={modeLabel} title={`${modeLabel} (${modeShortcut})`}
+            disabled={busy} onclick={toggleEditorMode}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              {#if editorMode === 'preview'}
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              {:else}
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+                <path d="M14 2v6h6M8 13h8M8 17h5" />
+              {/if}
+            </svg>
+          </button>
         {/if}
       </div>
       <div class="column">
@@ -653,10 +691,14 @@
                   <input class="title" aria-label="Título de la nota" bind:this={titleInput} bind:value={draftTitle} readonly={busy}
                     title="Para mover la nota, usa carpeta/Título o /Título para la raíz" />
                 </form>
-                {#if metaLine}<p id="note-meta" class="note-meta" hidden={!detailsVisible}>{metaLine}</p>{/if}
-                <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
-                  live={editorMode === 'live'} locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
-                  onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
+                {#if editorMode === 'preview'}
+                  <Preview content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
+                    onNote={(title) => selectNote(title, true)} onTag={(tag) => openSearch(`t:${tag} `)} onError={showError} />
+                {:else}
+                  <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
+                    locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
+                    onNote={(title) => selectNote(title, true)} onEdit={changeContent} onError={showError} />
+                {/if}
                 <Backlinks titles={references} onSelect={selectNote} />
               {/key}
             {:else if selected && !creating}
@@ -719,13 +761,21 @@
     display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center;
     gap: 1.25rem; padding: 1.15rem 1.5rem 0; color: var(--text-muted); font-size: 0.9rem;
   }
-  .editor-mode { color: var(--text-muted); }
-  .editor-mode[aria-pressed="true"] { color: var(--text); background: var(--bg-active); }
+  .editor-mode { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; color: var(--text-muted); }
   .sidebar-toggle { margin-inline-end: auto; }
   .details-toggle { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; }
-  .details-toggle[aria-pressed="true"] { background: var(--bg-input); }
   .column { max-width: 720px; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); box-sizing: content-box; }
-  .note-meta { margin: -0.65rem 0 1rem; color: var(--text-muted); font-size: 0.82rem; overflow-wrap: anywhere; }
+  .save-status { display: inline-grid; place-items: center; width: 2rem; height: 2rem; color: var(--text-muted); }
+  .save-status[data-state="saved"] { color: var(--accent); }
+  .save-status[data-state="dirty"] { color: var(--link-broken); }
+  .details { position: relative; display: inline-grid; }
+  .note-meta {
+    position: absolute; top: calc(100% + 0.35rem); right: 0; z-index: 10; width: max-content; max-width: 22rem;
+    padding: 0.45rem 0.65rem; border: 1px solid var(--border); border-radius: 0.4rem;
+    background: var(--bg-sidebar); color: var(--text-muted); font-size: 0.82rem; overflow-wrap: anywhere;
+    visibility: hidden;
+  }
+  .details:hover .note-meta, .details:focus-within .note-meta { visibility: visible; }
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;

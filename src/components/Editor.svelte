@@ -7,6 +7,7 @@
   import { isolateHistory } from '@codemirror/commands'
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
   import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
+  import { tags as t } from '@lezer/highlight'
   import { Annotation, Compartment, EditorState, Facet, Prec, StateField, Transaction } from '@codemirror/state'
   import type { SelectionRange } from '@codemirror/state'
   import { Decoration, EditorView, keymap, MatchDecorator, ViewPlugin, WidgetType } from '@codemirror/view'
@@ -21,12 +22,11 @@
   import { notes, tags, titleKey } from '../lib/stores'
   import ContextMenu from './ContextMenu.svelte'
 
-  let { content, titles, vaultRoot, noteFolder, live, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
+  let { content, titles, vaultRoot, noteFolder, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
     content: string
     titles: ReadonlySet<string>
     vaultRoot: string
     noteFolder: string
-    live: boolean
     locked: boolean
     focusLine?: { line: number; nonce: number } | null
     onFocusedLine?: (nonce: number) => void
@@ -366,14 +366,24 @@
     },
   })
   const liveMarkdown = markdown({ base: markdownLanguage })
-  const sourceMarkdown = markdown()
   function liveExtensions(known: ReadonlySet<string>, root: string, folder: string) {
     return [liveMarkdown, blockRenderer.of((source) => renderNoteMarkdown(source, known, root, folder)), liveBlocks, liveInline, liveLinkEvents]
   }
-  const modeExtensions = $derived(live ? liveExtensions(titles, vaultRoot, noteFolder) : sourceMarkdown)
+  const modeExtensions = $derived(liveExtensions(titles, vaultRoot, noteFolder))
+
+  const noteHighlight = HighlightStyle.define([
+    { tag: t.heading1, color: 'var(--note-h1)' },
+    { tag: t.heading2, color: 'var(--note-h2)' },
+    { tag: [t.heading3, t.heading4, t.heading5, t.heading6], color: 'var(--note-h3)' },
+    { tag: t.strong, color: 'var(--note-strong)', fontWeight: '700' },
+    { tag: t.emphasis, color: 'var(--note-em)', fontStyle: 'italic' },
+    { tag: t.strikethrough, textDecoration: 'line-through' },
+    { tag: t.monospace, color: 'var(--note-code)' },
+    { tag: t.quote, color: 'var(--note-quote)' },
+  ])
 
   const theme = EditorView.theme({
-    '&': { color: 'var(--text)', backgroundColor: 'var(--bg)' },
+    '&': { color: 'var(--note-text)', backgroundColor: 'var(--bg)' },
     '&.cm-focused': { outline: 'none' },
     '.cm-content': { fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', caretColor: 'var(--text)', padding: '0.15rem 0' },
     '.cm-line': { padding: '0', lineHeight: '1.65' },
@@ -402,7 +412,7 @@
         editorMode.of(modeExtensions),
         autocompletion({ override: [source], activateOnTyping: true, defaultKeymap: false }),
         Prec.highest(keymap.of([...completionKeymap, { key: 'Tab', run: acceptCompletion }])),
-        syntaxHighlighting(HighlightStyle.define([])),
+        syntaxHighlighting(noteHighlight),
         theme,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': 'Contenido de la nota' }),

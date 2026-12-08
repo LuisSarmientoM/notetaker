@@ -150,9 +150,9 @@ describe('horizontal rules and setext headings', () => {
 })
 
 describe('parseEditorMode', () => {
-  it('keeps source and maps everything else, including the removed preview mode, to live', () => {
-    expect(parseEditorMode('source')).toBe('source')
-    expect(parseEditorMode('preview')).toBe('live')
+  it('keeps the reading mode and maps everything else, including the removed source mode, to live', () => {
+    expect(parseEditorMode('preview')).toBe('preview')
+    expect(parseEditorMode('source')).toBe('live')
     expect(parseEditorMode(null)).toBe('live')
   })
 })
