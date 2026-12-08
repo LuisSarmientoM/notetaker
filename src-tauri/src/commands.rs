@@ -231,16 +231,13 @@ pub(crate) fn add_reminder(state: State<'_, Backend>, date: String, time: String
 }
 
 #[tauri::command]
-pub(crate) fn remove_reminder(state: State<'_, Backend>, date: String, time: String, text: String, done: Option<bool>) -> Result<(), String> {
-    state.with_vault(|active| match done {
-        Some(done) => reminders::remove_in_state(&active.vault, &date, &time, &text, done),
-        None => reminders::remove(&active.vault, &date, &time, &text),
-    }.map_err(message))
+pub(crate) fn remove_reminder(state: State<'_, Backend>, date: String, time: String, text: String, copy: Option<u32>) -> Result<(), String> {
+    state.with_vault(|active| reminders::remove_copy(&active.vault, &date, &time, &text, copy.unwrap_or(0)).map_err(message))
 }
 
 #[tauri::command]
-pub(crate) fn set_reminder_done(state: State<'_, Backend>, date: String, time: String, text: String, done: bool) -> Result<(), String> {
-    state.with_vault(|active| reminders::set_done(&active.vault, &date, &time, &text, done).map_err(message))
+pub(crate) fn set_reminder_done(state: State<'_, Backend>, date: String, time: String, text: String, copy: Option<u32>, done: bool) -> Result<(), String> {
+    state.with_vault(|active| reminders::set_done(&active.vault, &date, &time, &text, copy.unwrap_or(0), done).map_err(message))
 }
 
 /// Reminders from the current minute on, plus earlier ones not yet done.

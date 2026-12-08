@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { breadcrumb, orderDayItems, reminderGroups, wikiSegments } from './dayItems'
 import type { Reminder } from './api'
 
-const reminder = (date: string, time: string, text: string, done = false): Reminder => ({ date, time, text, done })
+const reminder = (date: string, time: string, text: string, done = false): Reminder => ({ date, time, text, done, copy: 0 })
 
 describe('orderDayItems', () => {
   it('moves done items to the end keeping each group in order', () => {

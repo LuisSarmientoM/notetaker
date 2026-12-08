@@ -3,7 +3,7 @@
 use crate::{atomic, daily, hidden, vault::Vault};
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::{fs, io, ops::Range, path::Path};
 
 const FILE: &str = "recordatorios.md";
@@ -15,6 +15,9 @@ pub struct Reminder {
     pub text: String,
     /// Stored as `- [x] date time text`; plain `- date time text` is pending.
     pub done: bool,
+    /// 0 for the first line with this date, time and text, 1 for an
+    /// identical second line, and so on; it addresses one exact line.
+    pub copy: u32,
 }
 
 /// A parsed ledger line: done state, date, time and text.
@@ -75,13 +78,20 @@ fn same(raw: &[u8], date: &str, time: &str, text: &str) -> bool {
     parse_line(raw).is_some_and(|(_, d, t, x)| (d, t, x) == (date, time, text))
 }
 
-fn to_reminder((done, date, time, text): Entry<'_>) -> Reminder {
-    Reminder { date: date.into(), time: time.into(), text: text.into(), done }
+/// Every valid ledger line in file order, numbered among identical copies.
+fn entries(content: &[u8]) -> Vec<Reminder> {
+    let mut copies = HashMap::new();
+    lines(content).filter_map(parse_line).map(|(done, date, time, text)| {
+        let count = copies.entry((date, time, text)).or_insert(0);
+        let copy = *count;
+        *count += 1;
+        Reminder { date: date.into(), time: time.into(), text: text.into(), done, copy }
+    }).collect()
 }
 
-fn sorted(mut entries: Vec<Entry<'_>>) -> Vec<Reminder> {
-    entries.sort_by_key(|&(_, date, time, _)| (date, time));
-    entries.into_iter().map(to_reminder).collect()
+fn sorted(mut reminders: Vec<Reminder>) -> Vec<Reminder> {
+    reminders.sort_by(|a, b| (&a.date, &a.time).cmp(&(&b.date, &b.time)));
+    reminders
 }
 
 fn lines(content: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -103,8 +113,8 @@ pub fn list(vault: &Vault, from: &str, to: &str) -> io::Result<Vec<Reminder>> {
     require_date(from)?;
     require_date(to)?;
     let content = read_ledger(&hidden::folder(vault))?;
-    let entries = lines(&content).filter_map(parse_line)
-        .filter(|(_, date, _, _)| (from..=to).contains(date))
+    let entries = entries(&content).into_iter()
+        .filter(|reminder| (from..=to).contains(&reminder.date.as_str()))
         .collect();
     Ok(sorted(entries))
 }
@@ -114,41 +124,37 @@ pub fn list(vault: &Vault, from: &str, to: &str) -> io::Result<Vec<Reminder>> {
 pub fn open(vault: &Vault, now: NaiveDateTime) -> io::Result<Vec<Reminder>> {
     let content = read_ledger(&hidden::folder(vault))?;
     let minute = (now.format("%Y-%m-%d").to_string(), now.format("%H:%M").to_string());
-    let entries = lines(&content).filter_map(parse_line)
-        .filter(|&(done, date, time, _)| !done || (date, time) >= (minute.0.as_str(), minute.1.as_str()))
+    let entries = entries(&content).into_iter()
+        .filter(|reminder| !reminder.done || (&reminder.date, &reminder.time) >= (&minute.0, &minute.1))
         .collect();
     Ok(sorted(entries))
 }
 
-/// Byte range, done state and line ending of the first line for this
-/// reminder, preferring a line in the `prefer` state over identical copies.
-fn find(content: &[u8], date: &str, time: &str, text: &str, prefer: Option<bool>) -> Option<(Range<usize>, bool, &'static str)> {
+/// Byte range, done state and line ending of copy number `copy` of this reminder.
+fn find(content: &[u8], date: &str, time: &str, text: &str, copy: u32) -> Option<(Range<usize>, bool, &'static str)> {
     let mut offset = 0;
-    let mut first = None;
+    let mut seen = 0;
     for raw in lines(content) {
         let end = offset + raw.len();
-        if same(raw, date, time, text) {
-            let state = parse_line(raw).is_some_and(|(done, ..)| done);
-            let ending = if raw.ends_with(b"\r\n") { "\r\n" } else if raw.ends_with(b"\n") { "\n" } else { "" };
-            let found = (offset..end, state, ending);
-            if prefer.is_none_or(|wanted| wanted == state) {
-                return Some(found);
+        if let Some((done, ..)) = parse_line(raw).filter(|&(_, d, t, x)| (d, t, x) == (date, time, text)) {
+            if seen == copy {
+                let ending = if raw.ends_with(b"\r\n") { "\r\n" } else if raw.ends_with(b"\n") { "\n" } else { "" };
+                return Some((offset..end, done, ending));
             }
-            first.get_or_insert(found);
+            seen += 1;
         }
         offset = end;
     }
-    first
+    None
 }
 
-/// Mark a matching reminder done (`- [x] …`) or pending (`- …`), keeping its
-/// line ending and every other ledger byte. Among identical copies it changes
-/// the first one still in the opposite state.
-pub fn set_done(vault: &Vault, date: &str, time: &str, text: &str, done: bool) -> io::Result<()> {
+/// Mark copy `copy` of a reminder done (`- [x] …`) or pending (`- …`),
+/// keeping its line ending and every other ledger byte.
+pub fn set_done(vault: &Vault, date: &str, time: &str, text: &str, copy: u32, done: bool) -> io::Result<()> {
     validate(date, time, text)?;
     let folder = hidden::folder(vault);
     let mut content = read_ledger(&folder)?;
-    let Some((range, current, ending)) = find(&content, date, time, text, Some(!done)) else {
+    let Some((range, current, ending)) = find(&content, date, time, text, copy) else {
         return Err(io::Error::new(io::ErrorKind::NotFound, "recordatorio no encontrado"));
     };
     if current == done {
@@ -183,19 +189,15 @@ pub fn add(vault: &Vault, date: &str, time: &str, text: &str) -> io::Result<()> 
 
 /// Remove the first exact match; leave all other ledger bytes intact.
 pub fn remove(vault: &Vault, date: &str, time: &str, text: &str) -> io::Result<()> {
-    remove_matching(vault, date, time, text, None)
+    remove_copy(vault, date, time, text, 0)
 }
 
-/// Remove the first copy in the `done` state (else the first identical one).
-pub fn remove_in_state(vault: &Vault, date: &str, time: &str, text: &str, done: bool) -> io::Result<()> {
-    remove_matching(vault, date, time, text, Some(done))
-}
-
-fn remove_matching(vault: &Vault, date: &str, time: &str, text: &str, prefer: Option<bool>) -> io::Result<()> {
+/// Remove copy `copy` of a reminder; nothing changes when it does not exist.
+pub fn remove_copy(vault: &Vault, date: &str, time: &str, text: &str, copy: u32) -> io::Result<()> {
     validate(date, time, text)?;
     let folder = hidden::folder(vault);
     let mut content = read_ledger(&folder)?;
-    if let Some((range, ..)) = find(&content, date, time, text, prefer) {
+    if let Some((range, ..)) = find(&content, date, time, text, copy) {
         content.drain(range);
         atomic::write(&folder.join(FILE), &content, true)?;
     }
@@ -215,6 +217,12 @@ pub fn due_now<'a>(
         let Some(at) = parse_date(&reminder.date).zip(parse_time(&reminder.time))
             .map(|(date, time)| date.and_time(time)) else { return false };
         !reminder.done && at.date() == now.date() && start <= at && at <= now
-            && !fired.contains(*reminder) && seen.insert(*reminder)
+            && !fired.iter().any(|old| same_reminder(old, reminder))
+            && seen.insert((&reminder.date, &reminder.time, &reminder.text))
     }).collect()
+}
+
+/// Same date, time and text, whatever the copy number and done state.
+fn same_reminder(a: &Reminder, b: &Reminder) -> bool {
+    (&a.date, &a.time, &a.text) == (&b.date, &b.time, &b.text)
 }

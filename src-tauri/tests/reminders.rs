@@ -7,7 +7,11 @@ const TODAY: &str = "2026-12-05";
 const FILE: &str = ".notetaker/recordatorios.md";
 
 fn reminder(date: &str, time: &str, text: &str) -> Reminder {
-    Reminder { date: date.into(), time: time.into(), text: text.into(), done: false }
+    Reminder { date: date.into(), time: time.into(), text: text.into(), done: false, copy: 0 }
+}
+
+fn second(reminder: Reminder) -> Reminder {
+    Reminder { copy: 1, ..reminder }
 }
 
 fn done(date: &str, time: &str, text: &str) -> Reminder {
@@ -170,36 +174,36 @@ fn marks_reminders_done_and_pending_in_place_keeping_other_bytes() {
     fs::create_dir(dir.path().join(".notetaker")).unwrap();
     fs::write(&file, b"# Manual\r\n- 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n- [ ] 2026-12-06 08:00 Old style").unwrap();
 
-    reminders::set_done(&vault, TODAY, "10:00", "Pagar la luz", true).unwrap();
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar la luz", 0, true).unwrap();
     assert_eq!(fs::read(&file).unwrap(),
         b"# Manual\r\n- [x] 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n- [ ] 2026-12-06 08:00 Old style");
     assert_eq!(reminders::list(&vault, TODAY, "2026-12-06").unwrap(), [
         done(TODAY, "10:00", "Pagar la luz"),
-        reminder(TODAY, "10:00", "Pagar la luz"),
+        second(reminder(TODAY, "10:00", "Pagar la luz")),
         reminder("2026-12-06", "08:00", "Old style"),
     ]);
     // Marking an already done reminder again changes nothing; adding it again does not duplicate it.
-    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", true).unwrap();
-    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", true).unwrap();
+    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", 0, true).unwrap();
+    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", 0, true).unwrap();
     reminders::add(&vault, "2026-12-06", "08:00", "Old style").unwrap();
     assert_eq!(fs::read(&file).unwrap(),
         b"# Manual\r\n- [x] 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n- [x] 2026-12-06 08:00 Old style");
 
-    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", false).unwrap();
-    reminders::set_done(&vault, TODAY, "10:00", "Pagar la luz", false).unwrap();
+    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", 0, false).unwrap();
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar la luz", 0, false).unwrap();
     assert_eq!(fs::read(&file).unwrap(),
         b"# Manual\r\n- 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n- 2026-12-06 08:00 Old style");
 
     // A done reminder is removed like a pending one.
-    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", true).unwrap();
+    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", 0, true).unwrap();
     reminders::remove(&vault, "2026-12-06", "08:00", "Old style").unwrap();
     assert_eq!(fs::read(&file).unwrap(), b"# Manual\r\n- 2026-12-05 10:00 Pagar la luz\r\n- 2026-12-05 10:00 Pagar la luz\n");
 
     let before = fs::read(&file).unwrap();
-    let missing = reminders::set_done(&vault, TODAY, "11:00", "Nope", true).unwrap_err();
+    let missing = reminders::set_done(&vault, TODAY, "11:00", "Nope", 0, true).unwrap_err();
     assert_eq!(missing.kind(), ErrorKind::NotFound);
     assert_eq!(missing.to_string(), "recordatorio no encontrado");
-    let invalid = reminders::set_done(&vault, TODAY, "24:00", "Nope", true).unwrap_err();
+    let invalid = reminders::set_done(&vault, TODAY, "24:00", "Nope", 0, true).unwrap_err();
     assert_eq!(invalid.to_string(), "hora inválida: se esperaba HH:MM");
     assert_eq!(fs::read(&file).unwrap(), before);
 }
@@ -232,27 +236,49 @@ fn done_reminders_never_notify() {
 }
 
 #[test]
-fn identical_duplicates_are_completed_and_removed_by_their_state() {
+fn identical_duplicates_are_addressed_by_their_copy_number() {
     let dir = tempdir().unwrap();
     let vault = Vault::new(dir.path());
     let file = dir.path().join(FILE);
     fs::create_dir(dir.path().join(".notetaker")).unwrap();
-    fs::write(&file, b"- 2026-12-05 10:00 Pagar\n- 2026-12-05 10:00 Pagar\n").unwrap();
+    let both = b"- 2026-12-05 10:00 Pagar\r\n- 2026-12-05 10:00 Pagar\n- 2026-12-05 09:00 Otro\n";
+    fs::write(&file, both).unwrap();
+    assert_eq!(reminders::list(&vault, TODAY, TODAY).unwrap(), [
+        reminder(TODAY, "09:00", "Otro"),
+        reminder(TODAY, "10:00", "Pagar"),
+        second(reminder(TODAY, "10:00", "Pagar")),
+    ]);
 
-    reminders::set_done(&vault, TODAY, "10:00", "Pagar", true).unwrap();
-    reminders::set_done(&vault, TODAY, "10:00", "Pagar", true).unwrap();
-    assert_eq!(fs::read(&file).unwrap(), b"- [x] 2026-12-05 10:00 Pagar\n- [x] 2026-12-05 10:00 Pagar\n");
-    reminders::set_done(&vault, TODAY, "10:00", "Pagar", false).unwrap();
-    assert_eq!(fs::read(&file).unwrap(), b"- 2026-12-05 10:00 Pagar\n- [x] 2026-12-05 10:00 Pagar\n");
+    // Completing the second copy changes only that line, and repeating it is a no-op.
+    let marked = b"- 2026-12-05 10:00 Pagar\r\n- [x] 2026-12-05 10:00 Pagar\n- 2026-12-05 09:00 Otro\n";
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar", 1, true).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), marked);
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar", 1, true).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), marked);
+    assert_eq!(reminders::list(&vault, TODAY, TODAY).unwrap()[1..], [
+        reminder(TODAY, "10:00", "Pagar"),
+        second(done(TODAY, "10:00", "Pagar")),
+    ]);
 
-    // Deleting the done copy leaves the pending one, and vice versa.
-    fs::write(&file, b"- [x] 2026-12-05 10:00 Pagar\n- 2026-12-05 10:00 Pagar\n").unwrap();
-    reminders::remove_in_state(&vault, TODAY, "10:00", "Pagar", false).unwrap();
-    assert_eq!(fs::read(&file).unwrap(), b"- [x] 2026-12-05 10:00 Pagar\n");
-    fs::write(&file, b"- 2026-12-05 10:00 Pagar\n- [x] 2026-12-05 10:00 Pagar\n").unwrap();
-    reminders::remove_in_state(&vault, TODAY, "10:00", "Pagar", true).unwrap();
-    assert_eq!(fs::read(&file).unwrap(), b"- 2026-12-05 10:00 Pagar\n");
-    // With no copy in that state it removes the first identical one.
-    reminders::remove_in_state(&vault, TODAY, "10:00", "Pagar", true).unwrap();
-    assert_eq!(fs::read(&file).unwrap(), b"");
+    let missing = reminders::set_done(&vault, TODAY, "10:00", "Pagar", 2, true).unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+    assert_eq!(missing.to_string(), "recordatorio no encontrado");
+    assert_eq!(fs::read(&file).unwrap(), marked);
+
+    // Removing a copy deletes exactly that line; a missing copy changes nothing.
+    reminders::remove_copy(&vault, TODAY, "10:00", "Pagar", 2).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), marked);
+    reminders::remove_copy(&vault, TODAY, "10:00", "Pagar", 1).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"- 2026-12-05 10:00 Pagar\r\n- 2026-12-05 09:00 Otro\n");
+}
+
+#[test]
+fn identical_copies_notify_once() {
+    let now = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap().and_hms_opt(10, 0, 0).unwrap();
+    let entries = [reminder(TODAY, "10:00", "Due"), second(reminder(TODAY, "10:00", "Due"))];
+    assert_eq!(reminders::due_now(&entries, now, now, &HashSet::new()), [&entries[0]]);
+    assert!(reminders::due_now(&entries, now, now, &HashSet::from([entries[0].clone()])).is_empty());
+    // A done first copy leaves the pending second copy to notify.
+    let entries = [done(TODAY, "10:00", "Due"), second(reminder(TODAY, "10:00", "Due"))];
+    assert_eq!(reminders::due_now(&entries, now, now, &HashSet::new()), [&entries[1]]);
 }
