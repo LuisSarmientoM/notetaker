@@ -2,11 +2,12 @@
 //!
 //! Note content is read from stdin. File changes go through `vault` and update
 //! the index. `delete` moves a note to the hidden `.papelera/` folder; each
-//! command purges trash from earlier calendar months before running.
+//! command except the read-only `tui` purges trash from earlier calendar months
+//! before running.
 
 use chrono::Local;
 use clap::{Parser, Subcommand};
-use notetaker_lib::{config, daily::daily_location, index::Index, meta, tasks, template, trash, vault};
+use notetaker_lib::{config, daily::daily_location, index::Index, meta, tasks, template, trash, tui, vault};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -73,6 +74,11 @@ enum Command {
         #[command(subcommand)]
         action: Option<DailyAction>,
     },
+    /// Browse, search and read notes in a terminal UI (read-only)
+    ///
+    /// Keys: j/k move, Enter read, / search, Esc clear or back, d today's
+    /// daily note, q quit.
+    Tui,
 }
 
 #[derive(Subcommand)]
@@ -144,7 +150,16 @@ fn open_index(vault: &vault::Vault) -> Result<Index, String> {
 }
 
 fn run(cli: Cli) -> Result<(), String> {
+    let interactive = io::IsTerminal::is_terminal(&io::stdout()) && io::IsTerminal::is_terminal(&io::stdin());
+    if matches!(cli.command, Command::Tui) && !interactive {
+        return Err("notes tui needs an interactive terminal".to_owned());
+    }
     let vault = vault::Vault::new(resolve_vault(cli.vault)?);
+    // The TUI is read-only, so it skips the trash purge every other command runs.
+    if let Command::Tui = cli.command {
+        let index = synced_index(&vault)?;
+        return tui::run(vault, index);
+    }
     let today = Local::now().date_naive();
     if let Err(err) = trash::purge_trash(&vault, today) {
         eprintln!("warning: could not purge trash: {err}");
@@ -264,6 +279,7 @@ fn run(cli: Cli) -> Result<(), String> {
             reindex(&vault, &file.title);
             print(&format!("{verb}: {title}\n"))
         }
+        Command::Tui => unreachable!("handled before stdout is locked"),
         Command::Tags => {
             let index = synced_index(&vault)?;
             for tag in index.list_tags().map_err(|e| e.to_string())? {

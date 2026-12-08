@@ -13,6 +13,7 @@ mod tab_menu;
 pub mod tasks;
 pub mod template;
 pub mod trash;
+pub mod tui;
 pub mod vault;
 pub mod watcher;
 

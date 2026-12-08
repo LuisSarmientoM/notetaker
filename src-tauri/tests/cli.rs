@@ -380,3 +380,19 @@ fn search_help_describes_prefix_filters() {
         assert!(help.contains(term), "missing {term:?} in {help}");
     }
 }
+
+#[test]
+fn tui_refuses_to_start_without_an_interactive_terminal() {
+    let env = Env::new();
+    write(&env.file("A"), "a");
+    env.cmd(&["tui"]).assert()
+        .code(1).stdout("").stderr("error: notes tui needs an interactive terminal\n");
+    assert_eq!(fs::read_to_string(env.file("A")).unwrap(), "a");
+}
+
+#[test]
+fn help_lists_the_tui_command() {
+    let env = Env::new();
+    env.bare().arg("--help").assert().code(0)
+        .stdout(predicate::str::contains("tui").and(predicate::str::contains("Browse, search and read notes")));
+}

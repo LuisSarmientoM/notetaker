@@ -36,6 +36,7 @@ dirs = "6"
 regex = "1"
 clap = { version = "4", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
 
 [dev-dependencies]
 tempfile = "3"
