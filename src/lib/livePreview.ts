@@ -7,12 +7,11 @@ type Task = Span & { checked: boolean }
 type WikiLink = Span & { title: string }
 type Block = Span & { kind: 'code' | 'table' | 'image'; source: string }
 
-export type EditorMode = 'live' | 'source'
-export type RenderedMode = Exclude<EditorMode, 'source'>
+export type EditorMode = 'live' | 'preview'
 
-/** The removed read-only `preview` mode, like any unknown value, falls back to live. */
+/** The removed `source` mode, like any unknown value, falls back to live. */
 export function parseEditorMode(value: string | null): EditorMode {
-  return value === 'source' ? 'source' : 'live'
+  return value === 'preview' ? 'preview' : 'live'
 }
 
 function touchesSelection(state: EditorState, from: number, to: number) {

@@ -21,12 +21,11 @@
   import { notes, tags, titleKey } from '../lib/stores'
   import ContextMenu from './ContextMenu.svelte'
 
-  let { content, titles, vaultRoot, noteFolder, live, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
+  let { content, titles, vaultRoot, noteFolder, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
     content: string
     titles: ReadonlySet<string>
     vaultRoot: string
     noteFolder: string
-    live: boolean
     locked: boolean
     focusLine?: { line: number; nonce: number } | null
     onFocusedLine?: (nonce: number) => void
@@ -366,11 +365,10 @@
     },
   })
   const liveMarkdown = markdown({ base: markdownLanguage })
-  const sourceMarkdown = markdown()
   function liveExtensions(known: ReadonlySet<string>, root: string, folder: string) {
     return [liveMarkdown, blockRenderer.of((source) => renderNoteMarkdown(source, known, root, folder)), liveBlocks, liveInline, liveLinkEvents]
   }
-  const modeExtensions = $derived(live ? liveExtensions(titles, vaultRoot, noteFolder) : sourceMarkdown)
+  const modeExtensions = $derived(liveExtensions(titles, vaultRoot, noteFolder))
 
   const theme = EditorView.theme({
     '&': { color: 'var(--text)', backgroundColor: 'var(--bg)' },

@@ -4,7 +4,7 @@
   import { templatesFolder } from '../lib/sidebar'
   import { formatShortcut, generalShortcuts, type ShortcutModifier } from '../lib/shortcuts'
 
-  let { modifier, collapsed, onSearch, onTasks, onReminders, onNew, onDaily, onSelect }: {
+  let { modifier, collapsed, onSearch, onTasks, onReminders, onNew, onDaily, onTemplate }: {
     modifier: ShortcutModifier
     collapsed: boolean
     onSearch: () => void
@@ -12,7 +12,7 @@
     onReminders: () => void
     onNew: (folder?: string) => void
     onDaily: () => void
-    onSelect: (title: string) => void
+    onTemplate: (title: string) => void
   } = $props()
 
   let open = $state(false)
@@ -123,7 +123,7 @@
         <div class="group-label" id="actions-template-label">{templatesFolder}</div>
         {#if loadError}<p role="status">No se pudieron cargar las plantillas.</p>{/if}
         {#each templates as title (title)}
-          <button type="button" role="menuitem" tabindex="-1" onclick={() => activate(() => onSelect(title))}>{title}</button>
+          <button type="button" role="menuitem" tabindex="-1" onclick={() => activate(() => onTemplate(title))}>{title}</button>
         {/each}
         <button type="button" role="menuitem" tabindex="-1" onclick={() => activate(() => onNew(templatesFolder))}>Nueva plantilla</button>
       </div>

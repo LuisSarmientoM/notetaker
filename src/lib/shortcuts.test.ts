@@ -36,9 +36,9 @@ describe('shortcut help', () => {
     expect(formatShortcut('Shift+T', 'Ctrl')).toBe('Ctrl+Shift+T')
   })
 
-  it('describes the source toggle in shortcut help', () => {
+  it('describes the reading toggle in shortcut help', () => {
     expect(shortcutGroups[0].shortcuts.find(({ key }) => key === 'e')).toEqual({
-      key: 'e', description: 'Alternar entre vista en vivo y código fuente',
+      key: 'e', description: 'Alternar entre vista en vivo y lectura',
     })
   })
 
