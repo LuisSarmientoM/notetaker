@@ -179,7 +179,7 @@ fn marks_reminders_done_and_pending_in_place_keeping_other_bytes() {
         reminder("2026-12-06", "08:00", "Old style"),
     ]);
     // Marking an already done reminder again changes nothing; adding it again does not duplicate it.
-    reminders::set_done(&vault, TODAY, "10:00", "Pagar la luz", true).unwrap();
+    reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", true).unwrap();
     reminders::set_done(&vault, "2026-12-06", "08:00", "Old style", true).unwrap();
     reminders::add(&vault, "2026-12-06", "08:00", "Old style").unwrap();
     assert_eq!(fs::read(&file).unwrap(),
@@ -229,4 +229,30 @@ fn done_reminders_never_notify() {
     let now = date.and_hms_opt(10, 0, 0).unwrap();
     let entries = [done(TODAY, "10:00", "Already handled"), reminder(TODAY, "10:00", "Due")];
     assert_eq!(reminders::due_now(&entries, now, now, &HashSet::new()), [&entries[1]]);
+}
+
+#[test]
+fn identical_duplicates_are_completed_and_removed_by_their_state() {
+    let dir = tempdir().unwrap();
+    let vault = Vault::new(dir.path());
+    let file = dir.path().join(FILE);
+    fs::create_dir(dir.path().join(".notetaker")).unwrap();
+    fs::write(&file, b"- 2026-12-05 10:00 Pagar\n- 2026-12-05 10:00 Pagar\n").unwrap();
+
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar", true).unwrap();
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar", true).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"- [x] 2026-12-05 10:00 Pagar\n- [x] 2026-12-05 10:00 Pagar\n");
+    reminders::set_done(&vault, TODAY, "10:00", "Pagar", false).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"- 2026-12-05 10:00 Pagar\n- [x] 2026-12-05 10:00 Pagar\n");
+
+    // Deleting the done copy leaves the pending one, and vice versa.
+    fs::write(&file, b"- [x] 2026-12-05 10:00 Pagar\n- 2026-12-05 10:00 Pagar\n").unwrap();
+    reminders::remove_in_state(&vault, TODAY, "10:00", "Pagar", false).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"- [x] 2026-12-05 10:00 Pagar\n");
+    fs::write(&file, b"- 2026-12-05 10:00 Pagar\n- [x] 2026-12-05 10:00 Pagar\n").unwrap();
+    reminders::remove_in_state(&vault, TODAY, "10:00", "Pagar", true).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"- 2026-12-05 10:00 Pagar\n");
+    // With no copy in that state it removes the first identical one.
+    reminders::remove_in_state(&vault, TODAY, "10:00", "Pagar", true).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"");
 }

@@ -231,8 +231,11 @@ pub(crate) fn add_reminder(state: State<'_, Backend>, date: String, time: String
 }
 
 #[tauri::command]
-pub(crate) fn remove_reminder(state: State<'_, Backend>, date: String, time: String, text: String) -> Result<(), String> {
-    state.with_vault(|active| reminders::remove(&active.vault, &date, &time, &text).map_err(message))
+pub(crate) fn remove_reminder(state: State<'_, Backend>, date: String, time: String, text: String, done: Option<bool>) -> Result<(), String> {
+    state.with_vault(|active| match done {
+        Some(done) => reminders::remove_in_state(&active.vault, &date, &time, &text, done),
+        None => reminders::remove(&active.vault, &date, &time, &text),
+    }.map_err(message))
 }
 
 #[tauri::command]

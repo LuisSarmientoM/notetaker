@@ -41,7 +41,7 @@ export const api = {
     invoke<void>('set_recurring_done', { date, title, text, done }),
   listReminders: (from: string, to: string) => invoke<Reminder[]>('list_reminders', { from, to }),
   addReminder: (date: string, time: string, text: string) => invoke<void>('add_reminder', { date, time, text }),
-  removeReminder: ({ date, time, text }: Reminder) => invoke<void>('remove_reminder', { date, time, text }),
+  removeReminder: ({ date, time, text, done }: Reminder) => invoke<void>('remove_reminder', { date, time, text, done }),
   setReminderDone: ({ date, time, text }: Reminder, done: boolean) =>
     invoke<void>('set_reminder_done', { date, time, text, done }),
   /** Reminders from the current minute on, plus earlier ones not done yet. */

@@ -4,7 +4,7 @@ use crate::{atomic, daily, hidden, vault::Vault};
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use serde::Serialize;
 use std::collections::HashSet;
-use std::{fs, io, path::Path};
+use std::{fs, io, ops::Range, path::Path};
 
 const FILE: &str = "recordatorios.md";
 
@@ -120,34 +120,42 @@ pub fn open(vault: &Vault, now: NaiveDateTime) -> io::Result<Vec<Reminder>> {
     Ok(sorted(entries))
 }
 
-/// Mark the first matching reminder done (`- [x] …`) or pending (`- …`),
-/// keeping its line ending and every other ledger byte.
+/// Byte range, done state and line ending of the first line for this
+/// reminder, preferring a line in the `prefer` state over identical copies.
+fn find(content: &[u8], date: &str, time: &str, text: &str, prefer: Option<bool>) -> Option<(Range<usize>, bool, &'static str)> {
+    let mut offset = 0;
+    let mut first = None;
+    for raw in lines(content) {
+        let end = offset + raw.len();
+        if same(raw, date, time, text) {
+            let state = parse_line(raw).is_some_and(|(done, ..)| done);
+            let ending = if raw.ends_with(b"\r\n") { "\r\n" } else if raw.ends_with(b"\n") { "\n" } else { "" };
+            let found = (offset..end, state, ending);
+            if prefer.is_none_or(|wanted| wanted == state) {
+                return Some(found);
+            }
+            first.get_or_insert(found);
+        }
+        offset = end;
+    }
+    first
+}
+
+/// Mark a matching reminder done (`- [x] …`) or pending (`- …`), keeping its
+/// line ending and every other ledger byte. Among identical copies it changes
+/// the first one still in the opposite state.
 pub fn set_done(vault: &Vault, date: &str, time: &str, text: &str, done: bool) -> io::Result<()> {
     validate(date, time, text)?;
     let folder = hidden::folder(vault);
     let mut content = read_ledger(&folder)?;
-    let mut offset = 0;
-    let mut found = None;
-    for raw in lines(&content) {
-        let end = offset + raw.len();
-        if same(raw, date, time, text) {
-            let current = parse_line(raw).is_some_and(|(state, ..)| state);
-            let ending = &raw[raw.trim_ascii_end().len()..];
-            let ending = if ending.ends_with(b"\n") { if ending.ends_with(b"\r\n") { "\r\n" } else { "\n" } } else { "" };
-            found = Some((offset..end, current, ending));
-            break;
-        }
-        offset = end;
-    }
-    let Some((range, current, ending)) = found else {
+    let Some((range, current, ending)) = find(&content, date, time, text, Some(!done)) else {
         return Err(io::Error::new(io::ErrorKind::NotFound, "recordatorio no encontrado"));
     };
     if current == done {
         return Ok(());
     }
     let mark = if done { "[x] " } else { "" };
-    let line = format!("- {mark}{date} {time} {text}{ending}");
-    content.splice(range, line.into_bytes());
+    content.splice(range, format!("- {mark}{date} {time} {text}{ending}").into_bytes());
     atomic::write(&folder.join(FILE), &content, true)?;
     Ok(())
 }
@@ -175,20 +183,19 @@ pub fn add(vault: &Vault, date: &str, time: &str, text: &str) -> io::Result<()> 
 
 /// Remove the first exact match; leave all other ledger bytes intact.
 pub fn remove(vault: &Vault, date: &str, time: &str, text: &str) -> io::Result<()> {
+    remove_matching(vault, date, time, text, None)
+}
+
+/// Remove the first copy in the `done` state (else the first identical one).
+pub fn remove_in_state(vault: &Vault, date: &str, time: &str, text: &str, done: bool) -> io::Result<()> {
+    remove_matching(vault, date, time, text, Some(done))
+}
+
+fn remove_matching(vault: &Vault, date: &str, time: &str, text: &str, prefer: Option<bool>) -> io::Result<()> {
     validate(date, time, text)?;
     let folder = hidden::folder(vault);
     let mut content = read_ledger(&folder)?;
-    let mut offset = 0;
-    let mut found = None;
-    for raw in lines(&content) {
-        let end = offset + raw.len();
-        if same(raw, date, time, text) {
-            found = Some(offset..end);
-            break;
-        }
-        offset = end;
-    }
-    if let Some(range) = found {
+    if let Some((range, ..)) = find(&content, date, time, text, prefer) {
         content.drain(range);
         atomic::write(&folder.join(FILE), &content, true)?;
     }
