@@ -14,6 +14,7 @@
   import ConfirmDialog from './components/ConfirmDialog.svelte'
   import MoveDialog from './components/MoveDialog.svelte'
   import NoteTabs from './components/NoteTabs.svelte'
+  import OutlinePanel from './components/OutlinePanel.svelte'
   import { api } from './lib/api'
   import type { NoteDoc, TaskHit } from './lib/api'
   import { parseEditorMode } from './lib/livePreview'
@@ -23,6 +24,7 @@
   import { folderAncestors } from './lib/tree'
   import { addNoteTab, closeNoteTabs, navigateNoteTab, noteTabId, renameNoteTabs } from './lib/noteTabs'
   import type { NoteTab } from './lib/noteTabs'
+  import { noteOutline } from './lib/outline'
 
   let vault = $state<string | null>(null)
   let loading = $state(true)
@@ -36,6 +38,10 @@
   let sidebarCollapsed = $state(readSidebarCollapsed())
   let sidebarToggleButton = $state<HTMLButtonElement>()
   const sidebarToggleLabel = $derived(sidebarCollapsed ? 'Mostrar barra lateral' : 'Ocultar barra lateral')
+  const outlineStorageKey = 'notetaker:outline-open'
+  let outlineOpen = $state(readOutlineOpen())
+  let outlineToggleButton = $state<HTMLButtonElement>()
+  const outlineToggleLabel = $derived(outlineOpen ? 'Ocultar esquema de la nota' : 'Mostrar esquema de la nota')
   type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'reminders' | 'calendar' | 'help' }
     | { kind: 'move' | 'delete'; title: string }
   let overlay = $state<Overlay | null>(null)
@@ -59,6 +65,7 @@
   let nextTabId = 0
 
   const activeTitle = $derived($activeNote?.title ?? null)
+  const outline = $derived($activeNote ? noteOutline($activeNote.content) : [])
   const knownTitles = $derived(new Set($notes.map(({ title }) => titleKey(title))))
   const dirty = $derived($activeNote !== null && $activeNote.content !== $activeNote.savedContent)
   const saveState = $derived(saving ? 'saving' : dirty ? 'dirty' : 'saved')
@@ -109,6 +116,16 @@
     try { localStorage.setItem(sidebarStorageKey, String(collapsed)) } catch { /* Storage is optional. */ }
   }
 
+
+  function readOutlineOpen() {
+    try { return localStorage.getItem(outlineStorageKey) === 'true' } catch { return false }
+  }
+
+  function toggleOutline() {
+    if (outlineOpen && document.activeElement?.closest('#note-outline')) outlineToggleButton?.focus()
+    outlineOpen = !outlineOpen
+    try { localStorage.setItem(outlineStorageKey, String(outlineOpen)) } catch { /* Storage is optional. */ }
+  }
 
   function describe(problem: unknown) {
     return problem instanceof Error ? problem.message : String(problem)
@@ -502,10 +519,12 @@
     await closeOverlay()
     const isTargetActive = () => activeTitle !== null && titleKey(activeTitle) === titleKey(task.title)
     if (!isTargetActive()) await selectNote(task.title)
-    if (isTargetActive() && overlay === null) {
-      if (editorMode === 'preview') setEditorMode('live')
-      focusLine = { line: task.body_line, nonce: ++focusNonce }
-    }
+    if (isTargetActive() && overlay === null) jumpToBodyLine(task.body_line)
+  }
+
+  function jumpToBodyLine(line: number) {
+    if (editorMode === 'preview') setEditorMode('live')
+    focusLine = { line, nonce: ++focusNonce }
   }
 
   function clearFocusedLine(nonce: number) {
@@ -562,6 +581,7 @@
     switch (action) {
       case 'newNote': void startNew(); break
       case 'sidebar': setSidebarCollapsed(!sidebarCollapsed); break
+      case 'outline': if (!event.repeat) toggleOutline(); break
       case 'search': openSearch(); break
       case 'daily': void openDaily(); break
       case 'tasks': openOverlay({ kind: 'tasks' }); break
@@ -607,7 +627,7 @@
   </main>
   <footer class="shortcuts-bar welcome-shortcuts">{@render shortcutsButton()}</footer>
 {:else}
-  <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
+  <div class="workspace" class:sidebar-collapsed={sidebarCollapsed} class:outline-open={outlineOpen}>
     <Sidebar items={$notes} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
       {busy} {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onTemplate={openTemplate} onSearch={openSearch}
       onTasks={() => openOverlay({ kind: 'tasks' })} onReminders={() => openOverlay({ kind: 'reminders' })} onRename={focusRename}
@@ -648,7 +668,7 @@
           {@const modeShortcut = formatShortcut(generalShortcuts.preview.key, modifier)}
           {@const modeLabel = editorMode === 'preview' ? 'Editar en vivo' : 'Ver en lectura'}
           <!-- The icon shows the mode the button switches to: a pencil while reading, a sheet while editing. -->
-          <button type="button" class="link editor-mode" aria-label={modeLabel} title={`${modeLabel} (${modeShortcut})`}
+          <button type="button" class="link note-control-icon" aria-label={modeLabel} title={`${modeLabel} (${modeShortcut})`}
             disabled={busy} onclick={toggleEditorMode}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -662,6 +682,14 @@
             </svg>
           </button>
         {/if}
+        <button type="button" class="link note-control-icon" bind:this={outlineToggleButton}
+          aria-label={outlineToggleLabel} aria-expanded={outlineOpen} aria-controls={outlineOpen ? 'note-outline' : undefined}
+          title={`${outlineToggleLabel} (${formatShortcut(generalShortcuts.outline.key, modifier)})`} onclick={toggleOutline}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" aria-hidden="true">
+            <path d="M4 6h16M8 12h12M12 18h8" />
+          </svg>
+        </button>
       </div>
       <div class="column">
         {#if error || saveError}<p class="error" role="alert">{saveError || error}</p>{/if}
@@ -712,6 +740,11 @@
         {/if}
       </div>
     </main>
+    {#if outlineOpen}
+      <div id="note-outline" class="outline-pane">
+        <OutlinePanel headings={outline} {busy} onSelect={jumpToBodyLine} />
+      </div>
+    {/if}
     <footer class="shortcuts-bar">{@render calendarButton()}{@render shortcutsButton()}</footer>
   </div>
 {/if}
@@ -741,12 +774,18 @@
   .welcome h1 { margin: 0; font-size: 2.5rem; }
   .welcome p, .empty { color: var(--text-muted); }
   .workspace {
-    display: grid; grid-template-columns: clamp(11rem, 24vw, 17rem) minmax(0, 1fr);
+    --sidebar-width: clamp(11rem, 24vw, 17rem);
+    --outline-width: clamp(6rem, 22vw, 15rem);
+    display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto; height: 100dvh;
   }
   .workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .workspace.outline-open { grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--outline-width); }
+  .workspace.sidebar-collapsed.outline-open { grid-template-columns: minmax(0, 1fr) var(--outline-width); }
   .reading-pane { grid-area: 1 / 2 / span 2; position: relative; overflow: auto; }
   .sidebar-collapsed .reading-pane { grid-area: 1 / 1; }
+  .outline-pane { grid-area: 1 / 3 / span 2; display: grid; }
+  .sidebar-collapsed .outline-pane { grid-area: 1 / 2 / span 2; }
   .shortcuts-bar { display: flex; gap: 0.25rem; padding: 0.4rem 0.75rem; }
   .workspace .shortcuts-bar {
     grid-area: 2 / 1; border-inline-end: 1px solid var(--border); background: var(--bg-sidebar);
@@ -761,7 +800,7 @@
     display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center;
     gap: 1.25rem; padding: 1.15rem 1.5rem 0; color: var(--text-muted); font-size: 0.9rem;
   }
-  .editor-mode { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; color: var(--text-muted); }
+  .note-control-icon { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; color: var(--text-muted); }
   .sidebar-toggle { margin-inline-end: auto; }
   .details-toggle { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; }
   .column { max-width: 720px; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); box-sizing: content-box; }
@@ -797,7 +836,7 @@
   .create input::placeholder { color: var(--text-muted); opacity: 1; }
   .error, .welcome .error { color: var(--error); overflow-wrap: anywhere; }
   @media (max-width: 34rem) {
-    .workspace { grid-template-columns: minmax(8rem, 36vw) minmax(0, 1fr); }
+    .workspace { --sidebar-width: max(8rem, 36vw); }
     .note-controls { padding-inline: 0.85rem; gap: 0.5rem; }
   }
 </style>
