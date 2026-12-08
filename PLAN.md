@@ -164,6 +164,14 @@ Define these as CSS custom properties on `:root` in `src/app.css`; components us
 | `--link` | `#4b9cf5` | Links and focus ring |
 | `--link-broken` | `#e6ae55` | `[[references]]` without a target in the preview |
 | `--error` | `#f0706a` | Error messages (invalid or duplicate title, save failure) |
+| `--note-text` | `#d3e0e2` | Note body text (live editor and reading view) |
+| `--note-h1` | `#35c98b` | H1 in notes |
+| `--note-h2` | `#5fd4a3` | H2 in notes |
+| `--note-h3` | `#8fdcbc` | H3–H6 in notes |
+| `--note-strong` | `#ffffff` | Bold |
+| `--note-em` | `#a9c1c6` | Italic |
+| `--note-code` | `#e6ae55` | Inline and block code |
+| `--note-quote` | `#8fa5aa` | Quotes |
 
 Contrast rules (WCAG AA, 4.5:1 for text):
 

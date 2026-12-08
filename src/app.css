@@ -10,6 +10,15 @@
   --link: #4b9cf5;
   --link-broken: #e6ae55;
   --error: #f0706a;
+  /* Note text: green headings that fade by level, bright bold, softer italic. */
+  --note-text: #d3e0e2;
+  --note-h1: #35c98b;
+  --note-h2: #5fd4a3;
+  --note-h3: #8fdcbc;
+  --note-strong: #ffffff;
+  --note-em: #a9c1c6;
+  --note-code: #e6ae55;
+  --note-quote: #8fa5aa;
 
   color-scheme: dark;
   font-family: system-ui, -apple-system, sans-serif;
@@ -65,7 +74,14 @@ a { color: var(--link); }
   border-radius: 0.4rem;
 }
 :is(.preview, .cm-live-block) code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--bg-input); }
-.preview blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 2px solid var(--border); }
+.preview { color: var(--note-text); }
+.preview h1 { color: var(--note-h1); }
+.preview h2 { color: var(--note-h2); }
+.preview :is(h3, h4, h5, h6) { color: var(--note-h3); }
+.preview strong { color: var(--note-strong); }
+.preview em { color: var(--note-em); }
+:is(.preview, .cm-live-block) code { color: var(--note-code); }
+.preview blockquote { color: var(--note-quote); margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 2px solid var(--border); }
 .preview hr { border: 0; border-block-start: 1px solid var(--border); }
 :is(.preview, .cm-live-block) img { max-width: 100%; }
 :is(.preview, .cm-live-block) table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin-block: 0.8rem; }
