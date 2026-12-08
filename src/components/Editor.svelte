@@ -20,7 +20,9 @@
   import { findCodeLanguage, highlightVersion } from '../lib/codeHighlight'
   import { noteFolding } from '../lib/folding'
   import { indentListItems, outdentListItems } from '../lib/lists'
-  import { collectBlocks, collectInline, toggleTaskChange } from '../lib/livePreview'
+  import { collectBlocks, collectInline, tableBlockAt, toggleTaskChange } from '../lib/livePreview'
+  import { deleteColumn, deleteRow, formatTable, insertColumn, insertRow, parseTable, setAlign, setCell } from '../lib/tables'
+  import type { MarkdownTable, TableAlignment } from '../lib/tables'
   import { inlineMarks, renderNoteMarkdown, startsTag } from '../lib/markdown'
   import { notes, tags, titleKey } from '../lib/stores'
   import ContextMenu from './ContextMenu.svelte'
@@ -52,6 +54,7 @@
   let context = $state.raw<{ anchor: Point; editor: EditorView; restoreFocus: () => void } | null>(null)
 
   function showContext(event: MouseEvent | KeyboardEvent, editor: EditorView) {
+    if (event.target instanceof Element && event.target.closest('.cm-table-editor')) return
     const keyboard = 'key' in event
     if (keyboard && (!opensContextMenu(event) || event.defaultPrevented)) return
     const focused = keyboard && event.target instanceof HTMLElement ? event.target : editor.contentDOM
@@ -314,10 +317,174 @@
     }
   }
 
+  const alignments: readonly TableAlignment[] = [null, 'left', 'center', 'right']
+  const alignmentLabels = { left: 'izquierda', center: 'centro', right: 'derecha' }
+
+  class TableWidget extends WidgetType {
+    readonly table: MarkdownTable
+    readonly source: string
+    readonly readOnly: boolean
+    constructor(source: string, readOnly: boolean) {
+      super()
+      this.source = source
+      this.readOnly = readOnly
+      this.table = parseTable(source)
+    }
+
+    eq(other: TableWidget) {
+      return this.source === other.source && this.readOnly === other.readOnly
+    }
+
+    ignoreEvent() { return true }
+
+    toDOM(view: EditorView) {
+      const doc = view.dom.ownerDocument
+      const element = doc.createElement('div')
+      element.className = 'cm-table-editor'
+      const { header, rows } = this.table
+      const inputs: HTMLInputElement[][] = []
+      const current = () => element.isConnected && tableBlockAt(view.state, view.posAtDOM(element))
+      const change = (edit: (table: MarkdownTable) => MarkdownTable) => {
+        if (!canEdit(view)) return
+        const block = current()
+        if (!block) return
+        const table = parseTable(block.source)
+        const next = edit(table)
+        if (next === table) return
+        const insert = formatTable(next).split('\n').map((line, index) =>
+          (index === 0 ? block.firstPrefix : block.continuationPrefix) + line).join('\n')
+        view.dispatch({ changes: { from: block.from, to: block.to, insert }, userEvent: 'input.table' })
+      }
+      function button(menu: HTMLElement, text: string, run: () => void, label?: string) {
+        const control = doc.createElement('button')
+        control.type = 'button'
+        control.textContent = text
+        if (label) control.setAttribute('aria-label', label)
+        control.addEventListener('click', run)
+        menu.append(control)
+        return control
+      }
+
+      if (!this.readOnly) {
+        const toolbar = doc.createElement('div')
+        toolbar.className = 'cm-table-controls'
+        button(toolbar, '+ Fila', () => change((table) => insertRow(table, table.rows.length)), 'Añadir fila')
+        button(toolbar, '+ Columna', () => change((table) => insertColumn(table, table.header.length)), 'Añadir columna')
+        button(toolbar, 'Markdown', () => {
+          const block = current()
+          if (!block || !canEdit(view)) return
+          view.dispatch({ selection: { anchor: block.from }, scrollIntoView: true })
+          view.focus()
+        })
+        element.append(toolbar)
+      }
+
+      const grid = doc.createElement('table')
+      grid.setAttribute('aria-label', 'Tabla Markdown')
+      const head = grid.createTHead()
+      const body = grid.createTBody()
+      for (let r = 0; r <= rows.length; r++) {
+        const row = (r === 0 ? head : body).insertRow()
+        inputs.push([])
+        for (let c = 0; c < header.length; c++) {
+          const cell = doc.createElement(r === 0 ? 'th' : 'td')
+          row.append(cell)
+          if (this.readOnly) continue
+          const input = doc.createElement('input')
+          const column = `columna ${c + 1}`
+          input.type = 'text'
+          input.setAttribute('aria-label', `${r === 0 ? 'Encabezado' : `Fila ${r}`}, ${column}`)
+          cell.append(input)
+          inputs[r].push(input)
+          const commit = () => {
+            if (input.value === input.defaultValue) return
+            change((table) => setCell(table, r - 1, c, input.value))
+            input.value = input.defaultValue
+          }
+          input.addEventListener('blur', commit)
+          input.addEventListener('keydown', (event) => {
+            if (event.isComposing) return
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              input.value = input.defaultValue
+              return
+            }
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit()
+              inputs[r + 1]?.[c]?.focus()
+            } else if (event.key === 'Tab') {
+              const target = event.shiftKey
+                ? inputs[r][c - 1] ?? inputs[r - 1]?.at(-1)
+                : inputs[r][c + 1] ?? inputs[r + 1]?.[0]
+              if (!target) return
+              event.preventDefault()
+              commit()
+              target.focus()
+            }
+          })
+          if (r === 0) {
+            cell.scope = 'col'
+            const controls = doc.createElement('div')
+            controls.className = 'cm-table-controls'
+            const align = button(controls, '', () => change((table) => {
+              const next = (alignments.indexOf(table.align[c]) + 1) % alignments.length
+              return setAlign(table, c, alignments[next])
+            }))
+            align.className = 'cm-table-align'
+            button(controls, '−', () => change((table) => deleteColumn(table, c)), `Quitar ${column}`).disabled = header.length === 1
+            cell.append(controls)
+          }
+        }
+        if (!this.readOnly && rows.length) {
+          const controls = row.insertCell()
+          controls.className = 'cm-table-controls-cell'
+          if (r > 0) button(controls, '−', () => change((table) => deleteRow(table, r - 1)), `Quitar fila ${r}`)
+        }
+      }
+      element.append(grid)
+      this.syncGrid(element)
+      return element
+    }
+
+    updateDOM(element: HTMLElement, _view: EditorView, previous: TableWidget) {
+      if (this.readOnly !== previous.readOnly || this.table.header.length !== previous.table.header.length ||
+        this.table.rows.length !== previous.table.rows.length) return false
+      // Keep input (and toolbar) focus during same-shape edits, including blur before a toolbar click.
+      this.syncGrid(element)
+      return true
+    }
+
+    private syncGrid(element: HTMLElement) {
+      const grid = element.querySelector('table')!
+      const { header, rows, align } = this.table
+      for (const [r, row] of [header, ...rows].entries()) {
+        for (const [c, text] of row.entries()) {
+          const cell = grid.rows[r].cells[c]
+          cell.style.textAlign = align[c] ?? ''
+          if (this.readOnly) cell.textContent = text
+          else {
+            const input = cell.querySelector('input')!
+            if (input.defaultValue !== text) input.value = input.defaultValue = text
+            else if (input !== input.ownerDocument.activeElement) input.value = text
+            input.style.textAlign = align[c] ?? ''
+          }
+        }
+      }
+      if (!this.readOnly) element.querySelectorAll('.cm-table-align').forEach((button, col) => {
+        const value = align[col]
+        const label = value ? alignmentLabels[value] : 'predeterminada'
+        button.textContent = label
+        button.setAttribute('aria-label', `Cambiar alineación de columna ${col + 1}: ${label}`)
+      })
+    }
+  }
+
   function blockDecorations(state: EditorState) {
     const [render] = state.facet(blockRenderer)
     return Decoration.set(collectBlocks(state).map((block) => {
-      const widget = new BlockWidget(block, render)
+      const table = block.kind === 'table' && tableBlockAt(state, block.from)
+      const widget = table ? new TableWidget(table.source, state.readOnly) : new BlockWidget(block, render)
       return block.kind === 'image'
         ? Decoration.widget({ widget, block: true, side: 1 }).range(block.from)
         : Decoration.replace({ widget, block: true, inclusive: false }).range(block.from, block.to)
@@ -329,7 +496,8 @@
     update(previous, transaction) {
       const { startState, state } = transaction
       return transaction.docChanged || !startState.selection.eq(state.selection) ||
-        syntaxTree(startState) !== syntaxTree(state) || startState.facet(blockRenderer)[0] !== state.facet(blockRenderer)[0]
+        syntaxTree(startState) !== syntaxTree(state) || startState.readOnly !== state.readOnly ||
+        startState.facet(blockRenderer)[0] !== state.facet(blockRenderer)[0]
         ? blockDecorations(state) : previous
     },
     provide: (field) => EditorView.decorations.from(field),

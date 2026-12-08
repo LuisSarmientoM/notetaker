@@ -105,6 +105,25 @@ a { color: var(--link); }
 :is(.preview, .cm-live-block) :is(th, td) { padding: 0.35rem 0.7rem; border: 1px solid var(--border); text-align: start; vertical-align: top; }
 :is(.preview, .cm-live-block) th { background: var(--bg-input); font-weight: 600; }
 
+.cm-table-editor { max-width: 100%; overflow-x: auto; padding-block: 0.35rem; color: var(--text); }
+.cm-table-editor table { border-collapse: collapse; margin-block-start: 0.3rem; }
+.cm-table-editor :is(th, td) { padding: 0.2rem; border: 1px solid var(--border); vertical-align: top; }
+.cm-table-editor th { background: var(--bg-input); }
+.cm-table-editor input {
+  width: 11em; padding: 0.25rem 0.4rem; background: var(--bg-input);
+  border: 1px solid transparent; border-radius: 0.25rem;
+}
+.cm-table-editor input:focus { outline: 0; border-color: var(--accent); background: var(--bg-active); }
+.cm-table-controls { display: flex; flex-wrap: wrap; gap: 0.2rem; }
+.cm-table-editor th .cm-table-controls { margin-block-start: 0.2rem; }
+.cm-table-editor .cm-table-controls-cell { border: 0; }
+.cm-table-editor button {
+  padding: 0.15rem 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem;
+  color: var(--text-muted); background: var(--bg-input); font-size: 0.8em;
+}
+.cm-table-editor button:hover:not(:disabled) { color: var(--text); background: var(--bg-active); }
+.cm-table-editor button:disabled { opacity: 0.5; }
+
 .cm-live-block { padding-block: 0.25rem; }
 .cm-live-task { margin-inline: 0 0.15em; vertical-align: middle; accent-color: var(--accent); }
 .cm-live-wiki { cursor: pointer; }

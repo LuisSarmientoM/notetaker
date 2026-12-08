@@ -142,12 +142,39 @@ export function collectInline(state: EditorState, visible: readonly Span[]) {
   }
 }
 
+function blockRange(state: EditorState, node: Span): Span {
+  return { from: state.doc.lineAt(node.from).from, to: state.doc.lineAt(node.to).to }
+}
+
+export function tableBlockAt(state: EditorState, from: number) {
+  const line = state.doc.lineAt(from)
+  if (from !== line.from) return
+  for (let node = syntaxTree(state).resolve(line.to, -1); node; ) {
+    if (node.name === 'Table') {
+      const range = blockRange(state, node)
+      if (range.from !== from) return
+      const header = node.getChild('TableHeader')
+      const delimiter = node.getChild('TableDelimiter')
+      if (!header || !delimiter) return
+      const rows = [header, delimiter, ...node.getChildren('TableRow')]
+      // Strip Markdown container prefixes for editing and restore them when writing.
+      return {
+        ...range,
+        source: rows.map((row) => state.sliceDoc(row.from, state.doc.lineAt(row.from).to)).join('\n'),
+        firstPrefix: state.sliceDoc(from, header.from),
+        continuationPrefix: state.sliceDoc(state.doc.lineAt(delimiter.from).from, delimiter.from),
+      }
+    }
+    if (!node.parent) break
+    node = node.parent
+  }
+}
+
 export function collectBlocks(state: EditorState): Block[] {
   const blocks: Block[] = []
   syntaxTree(state).iterate({ enter(node) {
     if (node.name === 'FencedCode' || node.name === 'Table') {
-      const from = state.doc.lineAt(node.from).from
-      const to = state.doc.lineAt(node.to).to
+      const { from, to } = blockRange(state, node)
       if (!touchesSelection(state, from, to)) {
         blocks.push({
           from, to, kind: node.name === 'Table' ? 'table' : 'code', source: state.sliceDoc(from, to),
