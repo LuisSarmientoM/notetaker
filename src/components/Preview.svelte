@@ -1,6 +1,7 @@
 <script lang="ts">
   import { on } from 'svelte/events'
   import { openUrl } from '@tauri-apps/plugin-opener'
+  import { highlightVersion } from '../lib/codeHighlight'
   import { renderNoteMarkdown } from '../lib/markdown'
 
   let { content, titles, vaultRoot, noteFolder, onNote, onTag, onError }: {
@@ -13,7 +14,11 @@
     onError: (error: unknown) => void
   } = $props()
 
-  const html = $derived(renderNoteMarkdown(content, titles, vaultRoot, noteFolder))
+  // Redraw once a code block's grammar finishes loading.
+  const html = $derived.by(() => {
+    void $highlightVersion
+    return renderNoteMarkdown(content, titles, vaultRoot, noteFolder)
+  })
 
   function follow(event: MouseEvent) {
     if (!(event.target instanceof Element) || !(event.currentTarget instanceof Element)) return

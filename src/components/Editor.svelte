@@ -7,7 +7,7 @@
   import { isolateHistory } from '@codemirror/commands'
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
   import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
-  import { tags as t } from '@lezer/highlight'
+  import { classHighlighter, tags as t } from '@lezer/highlight'
   import { Annotation, Compartment, EditorState, Facet, Prec, StateField, Transaction } from '@codemirror/state'
   import type { SelectionRange } from '@codemirror/state'
   import { Decoration, EditorView, keymap, MatchDecorator, ViewPlugin, WidgetType } from '@codemirror/view'
@@ -17,6 +17,7 @@
   import { completionTrigger, linkApply, rankCompletions } from '../lib/completion'
   import { menuAnchor, opensContextMenu, type MenuEntry, type Point } from '../lib/contextMenu'
   import { toggleInline, toggleLine, type InlineFormat, type LineFormat } from '../lib/format'
+  import { findCodeLanguage, highlightVersion } from '../lib/codeHighlight'
   import { noteFolding } from '../lib/folding'
   import { indentListItems, outdentListItems } from '../lib/lists'
   import { collectBlocks, collectInline, toggleTaskChange } from '../lib/livePreview'
@@ -374,11 +375,12 @@
       return true
     },
   })
-  const liveMarkdown = markdown({ base: markdownLanguage })
-  function liveExtensions(known: ReadonlySet<string>, root: string, folder: string) {
+  const liveMarkdown = markdown({ base: markdownLanguage, codeLanguages: findCodeLanguage })
+  function liveExtensions(known: ReadonlySet<string>, root: string, folder: string, _grammars: number) {
     return [liveMarkdown, blockRenderer.of((source) => renderNoteMarkdown(source, known, root, folder)), liveBlocks, liveInline, liveLinkEvents]
   }
-  const modeExtensions = $derived(liveExtensions(titles, vaultRoot, noteFolder))
+  // A new renderer (after a code grammar loads) redraws the rendered blocks.
+  const modeExtensions = $derived(liveExtensions(titles, vaultRoot, noteFolder, $highlightVersion))
 
   const noteHighlight = HighlightStyle.define([
     { tag: t.heading1, color: 'var(--note-h1)' },
@@ -436,6 +438,8 @@
           { key: 'Shift-Tab', run: (editor) => listCommand(editor, outdentListItems) },
         ])),
         syntaxHighlighting(noteHighlight),
+        // tok-* classes color code tokens the same way as rendered code blocks (app.css).
+        syntaxHighlighting(classHighlighter),
         theme,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': 'Contenido de la nota' }),

@@ -19,6 +19,15 @@
   --note-em: #a9c1c6;
   --note-code: #e6ae55;
   --note-quote: #8fa5aa;
+  /* Code tokens, in the editor and in rendered code blocks. */
+  --code-keyword: #c792ea;
+  --code-string: #9ccc65;
+  --code-number: #f78c6c;
+  --code-comment: #6b8288;
+  --code-type: #ffcb6b;
+  --code-function: #82aaff;
+  --code-property: #89ddff;
+  --code-plain: #d3e0e2;
 
   color-scheme: dark;
   font-family: system-ui, -apple-system, sans-serif;
@@ -81,6 +90,14 @@ a { color: var(--link); }
 .preview strong { color: var(--note-strong); }
 .preview em { color: var(--note-em); }
 :is(.preview, .cm-live-block) code { color: var(--note-code); }
+:is(.preview, .cm-live-block) pre code { color: var(--code-plain); background: none; }
+:is(.preview, .cm-editor) .tok-keyword { color: var(--code-keyword); }
+:is(.preview, .cm-editor) :is(.tok-string, .tok-string2) { color: var(--code-string); }
+:is(.preview, .cm-editor) :is(.tok-number, .tok-bool, .tok-atom) { color: var(--code-number); }
+:is(.preview, .cm-editor) .tok-comment { color: var(--code-comment); font-style: italic; }
+:is(.preview, .cm-editor) :is(.tok-typeName, .tok-className, .tok-namespace) { color: var(--code-type); }
+:is(.preview, .cm-editor) .tok-function { color: var(--code-function); }
+:is(.preview, .cm-editor) .tok-propertyName { color: var(--code-property); }
 .preview blockquote { color: var(--note-quote); margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 2px solid var(--border); }
 .preview hr { border: 0; border-block-start: 1px solid var(--border); }
 :is(.preview, .cm-live-block) img { max-width: 100%; }

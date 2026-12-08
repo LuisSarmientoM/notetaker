@@ -2,6 +2,7 @@ import { convertFileSrc } from '@tauri-apps/api/core'
 import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
 import { resolveImageSrc } from './attachments'
+import { highlightCodeHtml } from './codeHighlight'
 import { titleKey } from './stores'
 
 const wikiSource = String.raw`\[\[([^\]\r\n]+)\]\]`
@@ -17,7 +18,8 @@ export function startsTag(source: string, index: number) {
   return index === 0 || /\s/u.test(source[index - 1])
 }
 
-const md = new MarkdownIt({ html: false })
+// Unknown or still-loading languages fall back to markdown-it's escaped plain code.
+const md = new MarkdownIt({ html: false, highlight: (code, info) => highlightCodeHtml(code, info) ?? '' })
 md.inline.ruler.before('link', 'wiki_link', (state, silent) => {
   if (state.src[state.pos] !== '[') return false
   const match = wikiAtStart.exec(state.src.slice(state.pos, state.posMax))
