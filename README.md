@@ -21,7 +21,7 @@ Built with Tauri 2 (Rust), Svelte 5, TypeScript, CodeMirror 6 and SQLite FTS5.
 - **Pasted images** are saved to `attachments/`.
 - **Metadata**: each note records `source` (`app` or `agent`), `created`, `updated` and `updated_by` in its frontmatter, so you can tell what an agent wrote.
 - **Trash**: deleted notes move to `.papelera/<YYYY-MM>/`. Months before the current one are emptied automatically.
-- **Backups**: on startup, the app creates a `tar.gz` if there is no backup or the newest is at least 24 hours old. The ⋮ menu’s **Backup ahora** action creates one immediately. Archives include notes, attachments, and `.notetaker/`, but exclude `.papelera/` (the SQLite index lives outside the vault). Symbolic links are stored as links. If the vault changes while the archive is written, it is rebuilt (up to three tries) so no note is missed. The newest seven archives per vault are kept in the app data directory, outside the vault.
+- **Backups**: on startup, the app creates a `tar.gz` if there is no backup or the newest is at least 24 hours old. The ⋮ menu’s **Backup ahora** action creates one immediately. Archives include notes, attachments, and `.notetaker/`, but exclude `.papelera/` (the SQLite index lives outside the vault). Symbolic links are stored as links. If a file is added, moved, resized or touched while the archive is written, it is rebuilt (up to three tries); for a fully consistent copy, back up while nothing else is editing the vault. The newest seven archives per vault are kept in the app data directory, outside the vault.
 - **Right-click menus** for formatting text and for note actions (open, rename, move, delete). `Cmd/Ctrl+?` lists every shortcut.
 
 ## Requirements
