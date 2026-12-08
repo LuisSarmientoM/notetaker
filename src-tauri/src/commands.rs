@@ -1,7 +1,7 @@
 use crate::index::{Index, NoteSummary, SearchHit, TagCount, TaskHit};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
-use crate::{config, meta, tasks, template, trash};
+use crate::{config, meta, recurring, reminders, tasks, template, trash};
 use chrono::Local;
 use serde::Serialize;
 use notify::RecommendedWatcher;
@@ -148,11 +148,18 @@ pub(crate) fn create_note(state: State<'_, Backend>, location: String, template:
     })
 }
 
-/// Opens today's local daily note and returns its title.
+/// Opens the daily note of `date` (`YYYY-MM-DD`, default today), creating it
+/// from the Diario template when missing, and returns its title.
 #[tauri::command]
-pub(crate) fn open_daily(state: State<'_, Backend>) -> Result<String, String> {
+pub(crate) fn open_daily(state: State<'_, Backend>, date: Option<String>) -> Result<String, String> {
+    let now = Local::now().naive_local();
+    let now = match date.as_deref() {
+        Some(value) => crate::daily::parse_iso_date(value)
+            .ok_or_else(|| format!("invalid date: {value}"))?
+            .and_time(now.time()),
+        None => now,
+    };
     state.with_vault(|active| {
-        let now = Local::now().naive_local();
         let content = meta::stamp_new(&template::daily_body(&active.vault, now).map_err(message)?, APP, &meta::now());
         let (file, created) = active.vault.open_or_create_daily(now.date(), &content).map_err(message)?;
         if created {
@@ -192,6 +199,60 @@ pub(crate) fn rename_note(state: State<'_, Backend>, old: String, new: String) -
 #[tauri::command]
 pub(crate) fn list_tasks(state: State<'_, Backend>, query: String) -> Result<Vec<TaskHit>, String> {
     state.with_vault(|active| active.index.tasks(&query).map_err(message))
+}
+
+/// Tasks due between `from` and `to` (inclusive `YYYY-MM-DD`), done or not.
+#[tauri::command]
+pub(crate) fn list_dated_tasks(state: State<'_, Backend>, from: String, to: String) -> Result<Vec<TaskHit>, String> {
+    state.with_vault(|active| active.index.dated_tasks(&from, &to).map_err(message))
+}
+
+/// Pending recurring lines and their recorded completions in the given range.
+#[tauri::command]
+pub(crate) fn list_recurring_tasks(state: State<'_, Backend>, from: String, to: String) -> Result<recurring::Listing, String> {
+    state.with_vault(|active| recurring::list(&active.index, &active.vault, &from, &to).map_err(message))
+}
+
+/// Sets the completion of one recurring occurrence without editing the note.
+#[tauri::command]
+pub(crate) fn set_recurring_done(state: State<'_, Backend>, date: String, title: String, text: String, done: bool) -> Result<(), String> {
+    state.with_vault(|active| recurring::set_done(&active.vault, &date, &title, &text, done).map_err(message))
+}
+
+/// Reminders stored in the hidden vault folder, within the inclusive range.
+#[tauri::command]
+pub(crate) fn list_reminders(state: State<'_, Backend>, from: String, to: String) -> Result<Vec<reminders::Reminder>, String> {
+    state.with_vault(|active| reminders::list(&active.vault, &from, &to).map_err(message))
+}
+
+#[tauri::command]
+pub(crate) fn add_reminder(state: State<'_, Backend>, date: String, time: String, text: String) -> Result<(), String> {
+    state.with_vault(|active| reminders::add(&active.vault, &date, &time, &text).map_err(message))
+}
+
+#[tauri::command]
+pub(crate) fn remove_reminder(state: State<'_, Backend>, date: String, time: String, text: String, copy: Option<u32>) -> Result<(), String> {
+    state.with_vault(|active| reminders::remove_copy(&active.vault, &date, &time, &text, copy.unwrap_or(0)).map_err(message))
+}
+
+#[tauri::command]
+pub(crate) fn set_reminder_done(state: State<'_, Backend>, date: String, time: String, text: String, copy: Option<u32>, done: bool) -> Result<(), String> {
+    state.with_vault(|active| reminders::set_done(&active.vault, &date, &time, &text, copy.unwrap_or(0), done).map_err(message))
+}
+
+/// Reminders from the current minute on, plus earlier ones not yet done.
+#[tauri::command]
+pub(crate) fn list_open_reminders(state: State<'_, Backend>) -> Result<Vec<reminders::Reminder>, String> {
+    let now = chrono::Local::now().naive_local();
+    state.with_vault(|active| reminders::open(&active.vault, now).map_err(message))
+}
+
+impl Backend {
+    /// Today's reminders in the active vault, or none when no vault is open.
+    pub(crate) fn todays_reminders(&self, today: &str) -> Vec<reminders::Reminder> {
+        self.with_vault(|active| reminders::list(&active.vault, today, today).map_err(message))
+            .unwrap_or_default()
+    }
 }
 
 /// Checks or unchecks file line `line` if it still reads `text`; otherwise fails

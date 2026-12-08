@@ -4,11 +4,12 @@
   import { templatesFolder } from '../lib/sidebar'
   import { formatShortcut, generalShortcuts, type ShortcutModifier } from '../lib/shortcuts'
 
-  let { modifier, collapsed, onSearch, onTasks, onNew, onDaily, onSelect }: {
+  let { modifier, collapsed, onSearch, onTasks, onReminders, onNew, onDaily, onSelect }: {
     modifier: ShortcutModifier
     collapsed: boolean
     onSearch: () => void
     onTasks: () => void
+    onReminders: () => void
     onNew: (folder?: string) => void
     onDaily: () => void
     onSelect: (title: string) => void
@@ -21,9 +22,10 @@
   let trigger: HTMLButtonElement
   let menu = $state<HTMLDivElement>()
 
-  const actions = $derived([
+  const actions: { key?: string; label: string; run: () => void }[] = $derived([
     { key: generalShortcuts.search.key, label: generalShortcuts.search.description, run: onSearch },
     { key: generalShortcuts.tasks.key, label: generalShortcuts.tasks.description, run: onTasks },
+    { label: 'Recordatorios', run: onReminders },
     { key: generalShortcuts.newNote.key, label: generalShortcuts.newNote.description, run: () => onNew() },
     { key: generalShortcuts.daily.key, label: 'Nota de hoy', run: onDaily },
   ])
@@ -111,9 +113,9 @@
   {#if open}
     <div class="menu" id="sidebar-actions" role="menu" aria-labelledby="actions-trigger" tabindex="-1"
       bind:this={menu} onkeydown={moveFocus}>
-      {#each actions as { key, label, run } (key)}
+      {#each actions as { key, label, run } (label)}
         <button type="button" role="menuitem" tabindex="-1" onclick={() => activate(run)}>
-          <span>{label}</span><kbd>{formatShortcut(key, modifier)}</kbd>
+          <span>{label}</span>{#if key}<kbd>{formatShortcut(key, modifier)}</kbd>{/if}
         </button>
       {/each}
       <div class="separator" role="separator"></div>

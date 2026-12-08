@@ -11,7 +11,7 @@ fn put(vault: &Vault, rel: &str, content: &str) {
 }
 
 fn task(line: usize, body_line: usize, done: bool, text: &str) -> TaskLine {
-    TaskLine { line, body_line, done, text: text.to_owned() }
+    TaskLine { line, body_line, done, text: text.to_owned(), due: None, repeat: None }
 }
 
 #[test]

@@ -11,7 +11,7 @@
 
   let {
     items, activeTitle, activeFolder, collapsed, busy, modifier, onNew,
-    onDaily, onSelect, onSearch, onTasks, onRename, onMove, onDelete,
+    onDaily, onSelect, onSearch, onTasks, onReminders, onRename, onMove, onDelete,
   }: {
     items: NoteSummary[]
     activeTitle: string | null
@@ -24,6 +24,7 @@
     onSelect: (title: string) => void
     onSearch: () => void
     onTasks: () => void
+    onReminders: () => void
     onRename: (title: string) => void
     onMove: (title: string) => void
     onDelete: (title: string) => void
@@ -117,7 +118,7 @@
 <aside id="notes-sidebar" aria-label="Notas" hidden={collapsed}>
   <header>
     <strong>Notetaker</strong>
-    <ActionsMenu {modifier} {collapsed} {onNew} {onDaily} {onSelect} {onSearch} {onTasks} />
+    <ActionsMenu {modifier} {collapsed} {onNew} {onDaily} {onSelect} {onSearch} {onTasks} {onReminders} />
   </header>
   <div class="views" role="tablist" aria-label="Vista del panel">
     {@render tab('recent', 'Recientes')}
