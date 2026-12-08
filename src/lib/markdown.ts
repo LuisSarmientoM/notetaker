@@ -32,6 +32,8 @@ type RenderContext = {
   vaultRoot: string
   chain: readonly string[]
   headingLine?: number
+  // Fold sections and nested list items (the reading view).
+  fold?: boolean
   // Image paths in an embed are relative to the embedded note, not its host.
   embedFolders: string[]
 }
@@ -161,19 +163,64 @@ md.core.ruler.after('inline', 'layout_note_references', (state) => {
   state.tokens = tokens
 })
 
-export function renderNoteMarkdown(source: string, titles: ReadonlySet<string>, vaultRoot: string, noteFolder: string, noteTitle: string, headingLine?: number) {
+// Reading view only: wrap each top-level section and each list item with
+// nested items in <details open>, so they fold natively.
+md.core.ruler.push('fold_reading_view', (state) => {
+  const env = state.env as RenderContext
+  if (!env.fold || env.chain.length !== 1) return
+  const source = state.tokens
+  const marker = (type: string) => new state.Token(type, '', 0)
+  const before = new Map<number, (typeof source)[number][]>()
+  const insert = (index: number, type: string) => before.set(index, [...before.get(index) ?? [], marker(type)])
+
+  const sections: number[] = []
+  for (const [index, token] of source.entries()) {
+    if (token.type === 'heading_open' && token.level === 0) {
+      const level = Number(token.tag.slice(1))
+      while (sections.length && sections.at(-1)! >= level) { sections.pop(); insert(index, 'fold_close') }
+      insert(index, 'fold_section_open')
+      insert(index + 3, 'fold_summary_close')
+      sections.push(level)
+    } else if (token.type === 'list_item_open') {
+      let nested = -1
+      let close = index + 1
+      for (; close < source.length; close++) {
+        const inner = source[close]
+        if (inner.type === 'list_item_close' && inner.level === token.level) break
+        if (nested < 0 && inner.level === token.level + 1 && /^(bullet|ordered)_list_open$/u.test(inner.type)) nested = close
+      }
+      if (nested < 0) continue
+      insert(index + 1, 'fold_item_open')
+      insert(nested, 'fold_summary_close')
+      insert(close, 'fold_close')
+    }
+  }
+  const tokens: typeof source = []
+  for (const [index, token] of source.entries()) tokens.push(...before.get(index) ?? [], token)
+  for (const _ of sections) tokens.push(marker('fold_close'))
+  state.tokens = tokens
+})
+md.renderer.rules.fold_section_open = () => '<details class="fold-section" open><summary>'
+md.renderer.rules.fold_item_open = () => '<details class="fold-item" open><summary>'
+md.renderer.rules.fold_summary_close = () => '</summary>'
+md.renderer.rules.fold_close = () => '</details>'
+
+export function renderNoteMarkdown(
+  source: string, titles: ReadonlySet<string>, vaultRoot: string, noteFolder: string, noteTitle: string,
+  headingLine?: number, fold = false,
+) {
   return renderMarkdown(source, titles, (src, folder) => {
     const path = resolveImageSrc(src, vaultRoot, folder ?? noteFolder)
     return path === null ? null : convertFileSrc(path)
-  }, vaultRoot, noteTitle, headingLine)
+  }, vaultRoot, noteTitle, headingLine, fold)
 }
 
 export function renderMarkdown(
   source: string, titles: ReadonlySet<string>, imageUrl: (src: string, folder?: string) => string | null,
-  vaultRoot = '', noteTitle = '', headingLine?: number,
+  vaultRoot = '', noteTitle = '', headingLine?: number, fold = false,
 ) {
   const embedFolders: string[] = []
-  const safe = DOMPurify.sanitize(md.render(source, { titles, vaultRoot, chain: [noteTitle], embedFolders, headingLine }), {
+  const safe = DOMPurify.sanitize(md.render(source, { titles, vaultRoot, chain: [noteTitle], embedFolders, headingLine, fold }), {
     USE_PROFILES: { html: true },
     ALLOW_DATA_ATTR: false,
     ADD_ATTR: ['data-note-title', 'data-note-section', 'data-note-tag', 'data-embed-folder', 'data-note-heading'],

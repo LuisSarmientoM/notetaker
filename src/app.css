@@ -139,3 +139,19 @@ a { color: var(--link); }
 .cm-live-h4 { font-size: 1.16em; }
 .cm-live-h5 { font-size: 1.08em; }
 .cm-live-h6 { font-size: 1em; }
+
+/* Reading-view folds: the marker sits in the left margin like the editor's fold gutter. */
+.preview details > summary { list-style: none; position: relative; cursor: pointer; }
+.preview details > summary::-webkit-details-marker { display: none; }
+.preview details > summary::before {
+  content: '▾'; position: absolute; left: -1.1rem; top: 0; color: var(--text-muted);
+  opacity: 0; transition: opacity 120ms;
+}
+.preview details:not([open]) > summary::before { content: '▸'; opacity: 1; }
+.preview :is(details > summary:hover, details > summary:focus-visible)::before { opacity: 1; }
+.preview details.fold-section > summary::before { line-height: inherit; top: 50%; transform: translateY(-50%); }
+.preview details.fold-section > summary > :is(h1, h2, h3, h4, h5, h6) { display: inline-block; margin-block: 0.67em; }
+.preview details:not([open]) > summary::after { content: ' …'; color: var(--text-muted); }
+.preview details.fold-item > summary { display: list-item; list-style: none; }
+/* List items already have a bullet in the margin: put the fold marker before it. */
+.preview details.fold-item > summary::before { left: -2.1rem; }

@@ -22,7 +22,7 @@
   const html = $derived.by(() => {
     void $highlightVersion
     void $embedVersion
-    return renderNoteMarkdown(content, titles, vaultRoot, noteFolder, noteTitle, focusLine?.line)
+    return renderNoteMarkdown(content, titles, vaultRoot, noteFolder, noteTitle, focusLine?.line, true)
   })
 
   let host = $state<HTMLDivElement>()
@@ -33,6 +33,8 @@
     const heading = host?.querySelector<HTMLElement>('[data-note-heading]')
     if (!heading) return
     focusedNonce = focusLine.nonce
+    // Unfold every section that contains the target heading.
+    for (let fold = heading.closest('details'); fold; fold = fold.parentElement?.closest('details') ?? null) fold.open = true
     heading.focus({ preventScroll: true })
     heading.scrollIntoView({ block: 'start' })
   })
