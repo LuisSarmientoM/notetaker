@@ -7,7 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const TIMESTAMP: &str = "%Y-%m-%d_%H%M%S";
+// Millisecond names, published without replacement: two backups never overwrite each other.
+const TIMESTAMP: &str = "%Y-%m-%d_%H%M%S%.3f";
+const ATTEMPTS: usize = 3;
 const EXTENSION: &str = ".tar.gz";
 const RETAIN: usize = 7;
 static BACKUP_LOCK: Mutex<()> = Mutex::new(());
@@ -40,6 +42,11 @@ pub fn is_due(vault: &Path, directory: &Path, now: DateTime<Utc>) -> io::Result<
 }
 
 pub fn create(vault: &Path, directory: &Path, now: DateTime<Utc>) -> io::Result<PathBuf> {
+    create_checked(vault, directory, now, &mut || {})
+}
+
+/// `walked` runs between archiving and the consistency check (a test seam).
+fn create_checked(vault: &Path, directory: &Path, now: DateTime<Utc>, walked: &mut dyn FnMut()) -> io::Result<PathBuf> {
     let vault = vault.canonicalize()?;
     if !vault.is_dir() {
         return Err(io::Error::new(io::ErrorKind::NotADirectory, "vault path is not a directory"));
@@ -51,13 +58,29 @@ pub fn create(vault: &Path, directory: &Path, now: DateTime<Utc>) -> io::Result<
     }
     fs::create_dir_all(&directory)?;
     let target = directory.join(format!("{prefix}{}{EXTENSION}", now.format(TIMESTAMP)));
-    atomic::write_with(&target, true, |file| {
-        let mut archive = tar::Builder::new(GzEncoder::new(file, Compression::default()));
-        archive.follow_symlinks(false);
-        append_contents(&mut archive, &vault, Path::new(""))?;
-        archive.into_inner()?.finish()?;
-        Ok(())
-    })?;
+    // A note moved or written while the walk runs could be missed or captured
+    // twice; compare the vault before and after, and archive again if it changed.
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let written = atomic::write_with(&target, false, |file| {
+            let before = manifest(&vault, Path::new(""))?;
+            let mut archive = tar::Builder::new(GzEncoder::new(file, Compression::default()));
+            archive.follow_symlinks(false);
+            append_contents(&mut archive, &vault, Path::new(""))?;
+            archive.into_inner()?.finish()?;
+            walked();
+            if manifest(&vault, Path::new(""))? == before {
+                Ok(())
+            } else {
+                Err(io::Error::new(io::ErrorKind::Interrupted, "the vault changed during the backup"))
+            }
+        });
+        match written {
+            Err(err) if err.kind() == io::ErrorKind::Interrupted && attempt < ATTEMPTS => continue,
+            other => { other?; break }
+        }
+    }
 
     let mut existing = backups(&directory, &prefix)?;
     existing.sort_unstable_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
@@ -130,24 +153,76 @@ fn append_contents<W: io::Write>(archive: &mut tar::Builder<W>, vault: &Path, di
         let name = entry.file_name();
         let relative = dir.join(&name);
         let kind = entry.file_type()?;
-        if relative == Path::new(trash::TRASH) || (kind.is_file() && is_index_file(&name)) {
+        // The SQLite index lives in the app data directory, never in the vault.
+        if relative == Path::new(trash::TRASH) {
             continue;
         }
         if kind.is_dir() {
             archive.append_dir(&relative, entry.path())?;
             append_contents(archive, vault, &relative)?;
-        } else if kind.is_file() {
+        } else {
+            // Files, and symbolic links stored as links (follow_symlinks is off).
             archive.append_path_with_name(entry.path(), &relative)?;
         }
     }
     Ok(())
 }
 
-fn is_index_file(name: &OsStr) -> bool {
-    // Index::open names the database index-<16 hex digits>.sqlite.
-    let Some((hash, suffix)) = name.to_str()
-        .and_then(|name| name.strip_prefix("index-"))
-        .and_then(|name| name.split_once(".sqlite")) else { return false };
-    hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && matches!(suffix, "" | "-wal" | "-shm" | "-journal")
+/// Path, is-directory, size and modification time of one vault entry.
+type ManifestEntry = (PathBuf, bool, u64, Option<std::time::SystemTime>);
+
+/// Every entry below `dir`, sorted.
+fn manifest(vault: &Path, dir: &Path) -> io::Result<Vec<ManifestEntry>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(vault.join(dir))? {
+        let entry = entry?;
+        let relative = dir.join(entry.file_name());
+        if relative == Path::new(trash::TRASH) {
+            continue;
+        }
+        let metadata = entry.path().symlink_metadata()?;
+        entries.push((relative.clone(), metadata.is_dir(), metadata.len(), metadata.modified().ok()));
+        if metadata.is_dir() {
+            entries.extend(manifest(vault, &relative)?);
+        }
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn archives_again_when_the_vault_changes_during_the_walk_and_gives_up_after_three_tries() {
+        let root = tempfile::tempdir().unwrap();
+        let (vault, backups) = (root.path().join("vault"), root.path().join("backups"));
+        fs::create_dir_all(vault.join("a")).unwrap();
+        fs::write(vault.join("a/moved.md"), b"note").unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 6, 21, 12, 0, 0).unwrap();
+
+        let mut calls = 0;
+        let archive = create_checked(&vault, &backups, now, &mut || {
+            calls += 1;
+            if calls == 1 {
+                fs::create_dir_all(vault.join("b")).unwrap();
+                fs::rename(vault.join("a/moved.md"), vault.join("b/moved.md")).unwrap();
+            }
+        }).unwrap();
+        assert_eq!(calls, 2);
+        let names: Vec<_> = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(archive).unwrap()))
+            .entries().unwrap().map(|entry| entry.unwrap().path().unwrap().into_owned()).collect();
+        assert!(names.contains(&PathBuf::from("b/moved.md")));
+
+        let mut writes = 0;
+        let err = create_checked(&vault, &backups, now + TimeDelta::seconds(1), &mut || {
+            writes += 1;
+            fs::write(vault.join(format!("busy-{writes}.md")), b"x").unwrap();
+        }).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(writes, 3);
+        assert_eq!(fs::read_dir(&backups).unwrap().count(), 1);
+    }
 }
