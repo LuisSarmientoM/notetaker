@@ -77,6 +77,10 @@
       kind: 'reminder', key: `a:${reminder.time}:${reminder.text}:${index}`, done: reminder.done, reminder,
     })),
   ]))
+  const loadError = $derived([
+    settled?.hits === null ? 'No se pudieron cargar las tareas.' : '',
+    settled?.reminders === null ? 'No se pudieron cargar los recordatorios.' : '',
+  ].filter(Boolean).join(' '))
   const pendingCount = $derived(selectedItems.filter((item) => !item.done).length)
   const monthName = $derived.by(() => {
     const name = new Intl.DateTimeFormat('es', { month: 'long' }).format(new Date(view.year, view.month, 1, 12))
@@ -264,6 +268,7 @@
         </button>
       </div>
       {#if selectedHoliday}<p class="holiday-names">Festivo: {selectedHoliday}</p>{/if}
+      {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
       {#if toggleError || settled?.recurringError || reminderError}
         <p class="error" role="alert">{toggleError || settled?.recurringError || reminderError}</p>
       {/if}
@@ -305,8 +310,8 @@
           <div class="hint" role="status">
             {#if !settled}
               <p>Cargando…</p>
-            {:else if settled.hits === null || settled.reminders === null}
-              <p>No se pudieron cargar los pendientes.</p>
+            {:else if loadError}
+              <p>No se puede mostrar la lista completa de este día.</p>
             {:else}
               <p class="hint-title">Nada pendiente este día</p>
               <p>Termina una tarea con <code>@{selected}</code> o crea un recordatorio abajo.</p>
