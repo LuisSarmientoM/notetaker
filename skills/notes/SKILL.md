@@ -41,6 +41,10 @@ The user's notes are Markdown files managed by the `notes` CLI. Use only this CL
 
 - `notes pins` lists pinned notes, the user's most important ones; `notes pin "<title>"` / `notes unpin "<title>"` change the list only when asked.
 
+## Backups
+
+When asked to back up the vault, run `notes backup`. It creates a `tar.gz` outside the vault, keeps the seven newest backups for that vault, and prints the archive path. Report the path to the user.
+
 ## Errors
 
 The CLI prints `error: ...` on stderr and exits 1. Report the error to the user; do not retry with a different title unless the error says the title is invalid.

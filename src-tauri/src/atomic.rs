@@ -7,6 +7,15 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Stage bytes beside the destination before publishing a complete file.
 pub(crate) fn write(path: &Path, bytes: &[u8], replace: bool) -> io::Result<fs::Metadata> {
+    write_with(path, replace, |file| file.write_all(bytes))
+}
+
+/// Stream data into a temporary file, publishing it only after it is complete.
+pub(crate) fn write_with(
+    path: &Path,
+    replace: bool,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<fs::Metadata> {
     let dir = path.parent().ok_or_else(|| io::Error::other("missing parent directory"))?;
     let (temp, mut file) = loop {
         let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
@@ -17,7 +26,7 @@ pub(crate) fn write(path: &Path, bytes: &[u8], replace: bool) -> io::Result<fs::
             Err(err) => return Err(err),
         }
     };
-    let prepared = prepare(&mut file, bytes);
+    let prepared = write(&mut file).and_then(|()| file.sync_all()).and_then(|()| file.metadata());
     drop(file);
     let published = prepared.and_then(|metadata| {
         if replace {
@@ -32,10 +41,4 @@ pub(crate) fn write(path: &Path, bytes: &[u8], replace: bool) -> io::Result<fs::
         let _ = fs::remove_file(&temp);
     }
     published
-}
-
-fn prepare(file: &mut File, bytes: &[u8]) -> io::Result<fs::Metadata> {
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    file.metadata()
 }

@@ -18,6 +18,7 @@ export type VaultChange = { changed: string[]; removed: string[] }
 export const api = {
   getVault: () => invoke<string | null>('get_vault'),
   setVault: (path: string) => invoke<void>('set_vault', { path }),
+  backupNow: () => invoke<string>('backup_now'),
   listNotes: () => invoke<NoteSummary[]>('list_notes'),
   listPins: () => invoke<string[]>('list_pins'),
   pinNote: (title: string) => invoke<void>('pin_note', { title }),

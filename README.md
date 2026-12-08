@@ -28,6 +28,7 @@ Built with Tauri 2 (Rust), Svelte 5, TypeScript, CodeMirror 6 and SQLite FTS5.
 - **Pasted images** are saved to `attachments/`.
 - **Metadata**: each note records `source` (`app` or `agent`), `created`, `updated` and `updated_by` in its frontmatter, so you can tell what an agent wrote.
 - **Trash**: deleted notes move to `.papelera/<YYYY-MM>/`. Months before the current one are emptied automatically.
+- **Backups**: on startup, the app creates a `tar.gz` if there is no backup or the newest is at least 24 hours old. The ⋮ menu’s **Backup ahora** action creates one immediately. Archives include notes, attachments, and `.notetaker/`, but exclude `.papelera/` and the SQLite index. The newest seven archives per vault are kept in the app data directory, outside the vault.
 - **Right-click menus** for formatting text and for note actions (open, rename, move, delete). `Cmd/Ctrl+?` lists every shortcut.
 
 ## Requirements
@@ -68,6 +69,7 @@ cargo install --path src-tauri --bin notes
 | `notes tags` | Tags with their counts |
 | `notes move "<title>" "<folder>"` | Move a note (`""` is the vault root) |
 | `notes delete "<title>"` | Move a note to the trash |
+| `notes backup` | Create a compressed vault backup immediately and print its absolute path |
 | `notes daily` / `notes daily append` | Print today's daily-note title / append stdin to it |
 | `notes tasks "<query>"` / `notes done "<title>" <line>` | List tasks / check one |
 | `notes pin "<title>"` / `notes unpin "<title>"` / `notes pins` | Pin or unpin a note in the app sidebar / list pinned notes |
@@ -80,6 +82,8 @@ notes append "Ideas" <<'EOF'
 - Try the new search filters #notetaker
 EOF
 ```
+
+`notes backup` uses the same app data `backups/` directory and retention as the desktop app. The filename is `<vault-name>-<path-hash>-<YYYY-MM-DD_HHMMSS>.tar.gz` (UTC); the 8-digit hash of the vault's full path keeps vaults with the same folder name apart.
 
 Errors are printed as `error: ...` on stderr with exit code 1. Notes written by the CLI are marked `source: agent`.
 
