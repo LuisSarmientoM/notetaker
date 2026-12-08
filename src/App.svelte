@@ -53,7 +53,6 @@
   let activePane = $state<PaneSide>('main')
   let rightMode = $state<EditorMode>('preview')
   let rightFocusLine = $state<{ line: number; nonce: number } | null>(null)
-  let splitToggleButton = $state<HTMLButtonElement>()
   let rightRegion = $state<HTMLElement>()
   let rightReferences = $state<string[]>([])
   const rightTitle = $derived($rightNote?.title ?? null)
@@ -70,7 +69,9 @@
   const sidebarToggleLabel = $derived(sidebarCollapsed ? 'Mostrar barra lateral' : 'Ocultar barra lateral')
   const outlineStorageKey = 'notetaker:outline-open'
   let outlineOpen = $state(readOutlineOpen())
-  let outlineToggleButton = $state<HTMLButtonElement>()
+  // Outline and split view live in the note actions menu; focus returns to its button.
+  let noteActionsButton = $state<HTMLButtonElement>()
+  const focusNoteControls = () => (noteActionsButton ?? sidebarToggleButton)?.focus()
   const outlineToggleLabel = $derived(outlineOpen ? 'Ocultar esquema de la nota' : 'Mostrar esquema de la nota')
   type Overlay = { kind: 'search'; query: string } | { kind: 'tasks' | 'reminders' | 'calendar' | 'help' }
     | { kind: 'move' | 'delete'; title: string }
@@ -170,7 +171,7 @@
   }
 
   function toggleOutline() {
-    if (outlineOpen && document.activeElement?.closest('#note-outline')) outlineToggleButton?.focus()
+    if (outlineOpen && document.activeElement?.closest('#note-outline')) focusNoteControls()
     outlineOpen = !outlineOpen
     try { localStorage.setItem(outlineStorageKey, String(outlineOpen)) } catch { /* Storage is optional. */ }
   }
@@ -338,7 +339,7 @@
     return runAction(async () => {
       if (split.open) {
         await rightPane.flush()
-        if (rightRegion?.contains(document.activeElement)) splitToggleButton?.focus()
+        if (rightRegion?.contains(document.activeElement)) focusNoteControls()
         activePane = 'main'
         rightPane.load(null)
         rightReferences = []
@@ -893,6 +894,7 @@
               </svg>
             </button>
             <button type="button" class="link note-control-icon" aria-label="Acciones de la nota" title="Acciones de la nota"
+              bind:this={noteActionsButton}
               aria-haspopup="menu" aria-expanded={noteMenu !== null} aria-disabled={busy}
               onclick={openNoteMenu} oncontextmenu={openNoteMenu} onkeydown={openNoteMenu}>
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -900,22 +902,6 @@
               </svg>
             </button>
           {/if}
-          <button type="button" class="link note-control-icon" bind:this={outlineToggleButton}
-            aria-label={outlineToggleLabel} aria-expanded={outlineOpen} aria-controls={outlineOpen ? 'note-outline' : undefined}
-            title={`${outlineToggleLabel} (${formatShortcut(generalShortcuts.outline.key, modifier)})`} onclick={toggleOutline}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" aria-hidden="true">
-              <path d="M4 6h16M8 12h12M12 18h8" />
-            </svg>
-          </button>
-          <button type="button" class="link note-control-icon" bind:this={splitToggleButton} aria-label={splitLabel}
-            aria-expanded={split.open} aria-controls={split.open ? 'split-note-pane' : undefined}
-            title={`${splitLabel} (${formatShortcut(generalShortcuts.split.key, modifier)})`}
-            aria-disabled={busy} onclick={toggleSplit}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 5v14" />
-            </svg>
-          </button>
           {#if split.open && activeTabId !== null && $activeNote}
             <button type="button" class="link" disabled={busy} aria-label="Cerrar nota del panel principal"
               title="Cerrar nota del panel principal" onclick={() => activeTabId !== null && closeTab(activeTabId)}>×</button>
@@ -1017,7 +1003,12 @@
   {#if noteMenu}
     {@const { title, anchor, trigger } = noteMenu}
     {#key noteMenu}
-      <ContextMenu {anchor} label={`Acciones de ${title}`} entries={[pinMenuEntry(title, pinnedKeys.has(titleKey(title)), setPinned)]}
+      <ContextMenu {anchor} label={`Acciones de ${title}`} entries={[
+          pinMenuEntry(title, pinnedKeys.has(titleKey(title)), setPinned),
+          null,
+          { label: `${outlineToggleLabel} (${formatShortcut(generalShortcuts.outline.key, modifier)})`, run: toggleOutline },
+          { label: `${splitLabel} (${formatShortcut(generalShortcuts.split.key, modifier)})`, disabled: busy, run: () => void toggleSplit() },
+        ]}
         restoreFocus={() => trigger.focus({ preventScroll: true })} onClose={() => { noteMenu = null }} />
     {/key}
   {/if}
