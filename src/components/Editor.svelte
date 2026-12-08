@@ -17,6 +17,7 @@
   import { completionTrigger, linkApply, rankCompletions } from '../lib/completion'
   import { menuAnchor, opensContextMenu, type MenuEntry, type Point } from '../lib/contextMenu'
   import { toggleInline, toggleLine, type InlineFormat, type LineFormat } from '../lib/format'
+  import { noteFolding } from '../lib/folding'
   import { collectBlocks, collectInline, toggleTaskChange } from '../lib/livePreview'
   import { inlineMarks, renderNoteMarkdown, startsTag } from '../lib/markdown'
   import { notes, tags, titleKey } from '../lib/stores'
@@ -401,6 +402,14 @@
     },
     '& .cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--bg-active)', color: 'var(--text)' },
     '.cm-completionDetail': { color: 'var(--text-muted)' },
+    '.cm-gutters': { backgroundColor: 'var(--bg)', border: 'none', color: 'var(--text-muted)' },
+    '.cm-foldGutter .cm-gutterElement': { padding: '0 0.3rem 0 0', cursor: 'pointer', opacity: '0', transition: 'opacity 120ms' },
+    '&:hover .cm-foldGutter .cm-gutterElement, .cm-foldGutter .cm-gutterElement:has(.cm-note-fold-closed)': { opacity: '1' },
+    '.cm-note-fold-marker:hover': { color: 'var(--text)' },
+    '.cm-note-fold': {
+      margin: '0 0.3rem', padding: '0 0.35rem', borderRadius: '4px', cursor: 'pointer',
+      color: 'var(--text-muted)', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border)',
+    },
   }, { dark: true })
 
   onMount(() => {
@@ -410,6 +419,7 @@
       extensions: [
         minimalSetup,
         editorMode.of(modeExtensions),
+        noteFolding(),
         autocompletion({ override: [source], activateOnTyping: true, defaultKeymap: false }),
         Prec.highest(keymap.of([...completionKeymap, { key: 'Tab', run: acceptCompletion }])),
         syntaxHighlighting(noteHighlight),

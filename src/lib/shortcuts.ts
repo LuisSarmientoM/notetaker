@@ -25,6 +25,7 @@ export const shortcutGroups = [
       { key: '#', description: 'Autocompletar etiquetas' },
       { key: 'Tab', description: 'Aceptar la sugerencia' },
       { key: 'Pegar imagen', description: 'Guardar la imagen en attachments/' },
+      { key: '▾ en el margen', description: 'Plegar o desplegar una sección o una lista' },
     ],
   },
   {

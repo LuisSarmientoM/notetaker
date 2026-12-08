@@ -45,7 +45,7 @@ describe('shortcut help', () => {
   it('lists every requested key in its group', () => {
     expect(shortcutGroups.map(({ title, shortcuts }) => [title, shortcuts.map(({ key }) => key)])).toEqual([
       ['General', ['n', 'k', 'e', 'b', 'd', 'Shift+C', 't', 'Shift+T', 'w', '?']],
-      ['Editor', ['[[', '#', 'Tab', 'Pegar imagen']],
+      ['Editor', ['[[', '#', 'Tab', 'Pegar imagen', '▾ en el margen']],
       ['Pestañas de notas', ['←/→', 'Inicio/Fin', 'Enter/Espacio', 'Supr']],
       ['Búsqueda', ['↑/↓', 'Enter', 'Tab', 'Esc']],
     ])
