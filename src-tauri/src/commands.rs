@@ -1,7 +1,7 @@
 use crate::index::{Index, NoteSummary, SearchHit, TagCount, TaskHit};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
-use crate::{config, meta, recurring, reminders, tasks, template, trash};
+use crate::{config, meta, pins, recurring, reminders, tasks, template, trash};
 use chrono::Local;
 use serde::Serialize;
 use notify::RecommendedWatcher;
@@ -52,6 +52,11 @@ impl Backend {
                 Ok(_) => (),
                 Err(err) => eprintln!("vault index update error: {err}"),
             }
+            if watcher::pins_changed(&active.vault, &paths)
+                && let Err(err) = handle.emit("pins-changed", ())
+            {
+                eprintln!("pins event error: {err}");
+            }
         }).map_err(message)?;
 
         // Register the watcher before scanning, so writes during startup are not lost.
@@ -89,6 +94,26 @@ pub(crate) fn set_vault(app: AppHandle, state: State<'_, Backend>, path: String)
 #[tauri::command]
 pub(crate) fn list_notes(state: State<'_, Backend>) -> Result<Vec<NoteSummary>, String> {
     state.with_vault(|active| active.index.list_notes().map_err(message))
+}
+
+#[tauri::command]
+pub(crate) fn list_pins(state: State<'_, Backend>) -> Result<Vec<String>, String> {
+    state.with_vault(|active| pins::list(&active.vault).map_err(message))
+}
+
+#[tauri::command]
+pub(crate) fn pin_note(state: State<'_, Backend>, title: String) -> Result<(), String> {
+    state.with_vault(|active| pins::pin(&active.vault, &title).map_err(message))
+}
+
+#[tauri::command]
+pub(crate) fn unpin_note(state: State<'_, Backend>, title: String) -> Result<(), String> {
+    state.with_vault(|active| pins::unpin(&active.vault, &title).map_err(message))
+}
+
+#[tauri::command]
+pub(crate) fn reorder_pins(state: State<'_, Backend>, titles: Vec<String>) -> Result<(), String> {
+    state.with_vault(|active| pins::reorder(&active.vault, &titles).map_err(message))
 }
 
 /// Frontmatter `source` / `updated_by` for everything the app writes.

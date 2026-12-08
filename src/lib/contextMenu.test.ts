@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { menuPosition, nextMenuIndex, opensContextMenu } from './contextMenu'
+import { menuPosition, nextMenuIndex, opensContextMenu, pinMenuEntry } from './contextMenu'
+
+it('offers Fijar or Desfijar for the note and dispatches the requested state', () => {
+  const calls: [string, boolean][] = []
+  const toggle = (title: string, pinned: boolean) => calls.push([title, pinned])
+  const pin = pinMenuEntry('Álbum', false, toggle)
+  const unpin = pinMenuEntry('Álbum', true, toggle)
+  expect([pin.label, unpin.label]).toEqual(['Fijar', 'Desfijar'])
+  expect(calls).toEqual([])
+  pin.run()
+  unpin.run()
+  expect(calls).toEqual([['Álbum', true], ['Álbum', false]])
+})
 
 describe('menuPosition', () => {
   const viewport = { width: 800, height: 600 }

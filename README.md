@@ -16,6 +16,7 @@ Built with Tauri 2 (Rust), Svelte 5, TypeScript, CodeMirror 6 and SQLite FTS5.
 - **Nested lists**: Enter continues the current list, task or numbering (Enter on an empty item ends it). In a list, `Tab` nests the item, with its children, under the previous item and aligns it to that item's text; `Shift+Tab` moves it back up one level. Numbered items are renumbered at their new level. Outside lists, Tab keeps its usual behavior.
 - **Note tabs**: opening a note reuses the active tab. To keep it open, first use `+` or `Cmd/Ctrl+Shift+T` to open an empty tab. If saving the current note fails, the new tab stays open in the bar and the draft stays in the active tab. Use `×` or `Cmd/Ctrl+W` to close a tab without deleting the note or closing the app. With no tabs open, the close shortcut does nothing. From the tab bar, use the arrow keys to move focus, Enter to switch, or Delete to close.
 - **Links and tags**: `[[Note title]]` links (`Cmd/Ctrl`+click in the editor, click in Preview; broken links create the note) and inline `#tags`, both autocompleted while typing. Use `[[Note title#Heading]]` or `[[#Heading]]` to jump to a heading; type `#` inside the link for heading suggestions. Use `![[Note title]]` or `![[Note title#Heading]]` to embed a read-only note or section. Backlinks are listed under each note.
+- **Pinned notes**: right-click a note (in the sidebar or the note's ⋮ menu) and choose **Fijar** to keep it in the **Fijadas** section at the bottom of the sidebar; **Desfijar** removes it. Pins are stored in `.notetaker/fijadas.md` as `- [[Title]]` lines, so they travel with the vault and can be edited by hand; renamed notes stay pinned and deleted ones are dropped.
 - **Folders**: notes can live in nested folders. Titles are unique across the vault, so links keep working when a note moves.
 - **Search** (`Cmd/Ctrl+K`): full-text search with `t:` (tag), `f:` (folder) and `s:` (source) prefix filters and keyboard completion.
 - **Daily notes** (`Cmd/Ctrl+D`): `Diario/<year>/<month>/<dd-mm-yyyy>.md`.
@@ -68,6 +69,7 @@ cargo install --path src-tauri --bin notes
 | `notes delete "<title>"` | Move a note to the trash |
 | `notes daily` / `notes daily append` | Print today's daily-note title / append stdin to it |
 | `notes tasks "<query>"` / `notes done "<title>" <line>` | List tasks / check one |
+| `notes pin "<title>"` / `notes unpin "<title>"` / `notes pins` | Pin or unpin a note in the app sidebar / list pinned notes |
 | `notes tui` | Browse, search and read notes in the terminal (read-only) |
 
 Content is always read from stdin:

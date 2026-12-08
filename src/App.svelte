@@ -3,6 +3,7 @@
   import { get } from 'svelte/store'
   import { open } from '@tauri-apps/plugin-dialog'
   import Sidebar from './components/Sidebar.svelte'
+  import ContextMenu from './components/ContextMenu.svelte'
   import SearchPalette from './components/SearchPalette.svelte'
   import TasksPanel from './components/TasksPanel.svelte'
   import RemindersPanel from './components/RemindersPanel.svelte'
@@ -17,6 +18,7 @@
   import OutlinePanel from './components/OutlinePanel.svelte'
   import { api } from './lib/api'
   import type { NoteDoc, TaskHit, VaultChange } from './lib/api'
+  import { menuAnchor, pinMenuEntry, type Point } from './lib/contextMenu'
   import { invalidateEmbeds } from './lib/embeds'
   import { parseEditorMode } from './lib/livePreview'
   import type { EditorMode } from './lib/livePreview'
@@ -60,6 +62,11 @@
   let draftTitle = $state('')
   let titleInput = $state<HTMLInputElement>()
   let refreshVersion = $state(0)
+  let pinsVersion = $state(0)
+  let pinResult = $state.raw<{ path: string; titles: string[] }>()
+  const pinnedTitles = $derived(pinResult && pinResult.path === vault ? pinResult.titles : [])
+  const pinnedKeys = $derived(new Set(pinnedTitles.map(titleKey)))
+  let noteMenu = $state.raw<{ title: string; anchor: Point; trigger: HTMLButtonElement } | null>(null)
   let references = $state<string[]>([])
   let openTabs = $state<NoteTab[]>([])
   let activeTabId = $state<number | null>(null)
@@ -147,6 +154,7 @@
       else unsubscribers.push(stop)
     }
     void api.onVaultChange(onVaultChange).then(track).catch(showError)
+    void api.onPinsChange(() => { pinsVersion += 1 }).then(track).catch(showError)
     void api.onTabShortcut(tabShortcut).then(track).catch(showError)
     void api.getVault().then((path) => {
       if (!destroyed) vault = path
@@ -168,6 +176,26 @@
     void api.listTags().then((list) => { if (current) tags.set(list) })
       .catch((problem) => { if (current) showError(problem) })
     return () => { current = false }
+  })
+
+  $effect(() => {
+    const path = vault
+    if (path === null) return
+    void refreshVersion
+    void pinsVersion
+    let current = true
+    void api.listPins().then((titles) => { if (current) pinResult = { path, titles } })
+      .catch((problem) => {
+        if (current) {
+          pinResult = { path, titles: [] }
+          showError(problem)
+        }
+      })
+    return () => { current = false }
+  })
+
+  $effect(() => {
+    if (noteMenu && (busy || noteMenu.title !== activeTitle)) noteMenu = null
   })
 
   $effect(() => {
@@ -490,6 +518,23 @@
     })
   }
 
+  function setPinned(title: string, pinned: boolean) {
+    void runAction(async () => {
+      await (pinned ? api.pinNote(title) : api.unpinNote(title))
+      pinsVersion += 1
+    })
+  }
+
+  function openNoteMenu(event: MouseEvent | KeyboardEvent) {
+    const trigger = event.currentTarget
+    if (!activeTitle || busy || !(trigger instanceof HTMLButtonElement)) return
+    const { left, bottom } = trigger.getBoundingClientRect()
+    const anchor = event.type === 'click' ? { x: left, y: bottom } : menuAnchor(event, trigger)
+    if (!anchor) return
+    event.preventDefault()
+    noteMenu = { title: activeTitle, anchor, trigger }
+  }
+
   function suppressContextMenu(event: MouseEvent) {
     if (event.target instanceof Element && event.target.closest('input:not([type="checkbox"]), textarea')) return
     event.preventDefault()
@@ -649,8 +694,9 @@
   <footer class="shortcuts-bar welcome-shortcuts">{@render shortcutsButton()}</footer>
 {:else}
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed} class:outline-open={outlineOpen}>
-    <Sidebar items={$notes} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
+    <Sidebar items={$notes} pins={pinnedTitles} {pinnedKeys} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
       {busy} {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onTemplate={openTemplate} onSearch={openSearch}
+      onSetPinned={setPinned}
       onTasks={() => openOverlay({ kind: 'tasks' })} onReminders={() => openOverlay({ kind: 'reminders' })} onRename={focusRename}
       onMove={(title) => openOverlay({ kind: 'move', title })}
       onDelete={(title) => openOverlay({ kind: 'delete', title })} />
@@ -700,6 +746,13 @@
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
                 <path d="M14 2v6h6M8 13h8M8 17h5" />
               {/if}
+            </svg>
+          </button>
+          <button type="button" class="link note-control-icon" aria-label="Acciones de la nota" title="Acciones de la nota"
+            aria-haspopup="menu" aria-expanded={noteMenu !== null} aria-disabled={busy}
+            onclick={openNoteMenu} oncontextmenu={openNoteMenu} onkeydown={openNoteMenu}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="3" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="13" cy="8" r="1.25" />
             </svg>
           </button>
         {/if}
@@ -768,6 +821,13 @@
     {/if}
     <footer class="shortcuts-bar">{@render calendarButton()}{@render shortcutsButton()}</footer>
   </div>
+  {#if noteMenu}
+    {@const { title, anchor, trigger } = noteMenu}
+    {#key noteMenu}
+      <ContextMenu {anchor} label={`Acciones de ${title}`} entries={[pinMenuEntry(title, pinnedKeys.has(titleKey(title)), setPinned)]}
+        restoreFocus={() => trigger.focus({ preventScroll: true })} onClose={() => { noteMenu = null }} />
+    {/key}
+  {/if}
 {/if}
 
 {#if overlay?.kind === 'search'}

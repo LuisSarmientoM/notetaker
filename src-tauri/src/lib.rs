@@ -6,6 +6,7 @@ mod hidden;
 pub mod index;
 pub mod meta;
 pub mod parser;
+pub mod pins;
 pub mod recurring;
 pub mod reminders;
 #[cfg(target_os = "macos")]
@@ -77,6 +78,10 @@ pub fn run() {
             commands::get_vault,
             commands::set_vault,
             commands::list_notes,
+            commands::list_pins,
+            commands::pin_note,
+            commands::unpin_note,
+            commands::reorder_pins,
             commands::read_note,
             commands::save_note,
             commands::create_note,

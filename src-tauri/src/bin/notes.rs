@@ -7,7 +7,7 @@
 
 use chrono::Local;
 use clap::{Parser, Subcommand};
-use notetaker_lib::{config, daily::daily_location, index::Index, meta, tasks, template, trash, tui, vault};
+use notetaker_lib::{config, daily::daily_location, index::Index, meta, pins, tasks, template, trash, tui, vault};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -47,6 +47,12 @@ enum Command {
     Move { title: String, folder: String },
     /// Move a note to recoverable trash in .papelera/ until the end of the month
     Delete { title: String },
+    /// Pin an existing note at the end of the sidebar's pinned list
+    Pin { title: String },
+    /// Remove a pin without changing the note
+    Unpin { title: String },
+    /// List pinned notes in sidebar order, one title per line
+    Pins,
     /// Print a note's content
     Read { title: String },
     /// Full-text search: one `<title>\t<snippet>` line per result
@@ -224,6 +230,14 @@ fn run(cli: Cli) -> Result<(), String> {
                 eprintln!("warning: note deleted but index not updated: {err}");
             }
             print(&format!("deleted: {} (moved to {destination})\n", file.title))
+        }
+        Command::Pin { title } => pins::pin(&vault, &title).map_err(|e| e.to_string()),
+        Command::Unpin { title } => pins::unpin(&vault, &title).map_err(|e| e.to_string()),
+        Command::Pins => {
+            for title in pins::list(&vault).map_err(|e| e.to_string())? {
+                print(&format!("{title}\n"))?;
+            }
+            Ok(())
         }
         Command::Read { title } => {
             let content = vault.read(&title).map_err(|e| e.to_string())?;

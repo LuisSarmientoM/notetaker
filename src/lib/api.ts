@@ -19,6 +19,10 @@ export const api = {
   getVault: () => invoke<string | null>('get_vault'),
   setVault: (path: string) => invoke<void>('set_vault', { path }),
   listNotes: () => invoke<NoteSummary[]>('list_notes'),
+  listPins: () => invoke<string[]>('list_pins'),
+  pinNote: (title: string) => invoke<void>('pin_note', { title }),
+  unpinNote: (title: string) => invoke<void>('unpin_note', { title }),
+  reorderPins: (titles: string[]) => invoke<void>('reorder_pins', { titles }),
   readNote: (title: string) => invoke<NoteDoc>('read_note', { title }),
   /** Opens or creates the daily note of `date` (`YYYY-MM-DD`, default today). */
   openDaily: (date?: string) => invoke<string>('open_daily', { date: date ?? null }),
@@ -54,6 +58,7 @@ export const api = {
   backlinks: (title: string) => invoke<string[]>('backlinks', { title }),
   onVaultChange: (handler: (change: VaultChange) => void) =>
     listen<VaultChange>('vault-changed', ({ payload }) => handler(payload)),
+  onPinsChange: (handler: () => void) => listen('pins-changed', handler),
   onTabShortcut: (handler: (action: 'new-tab' | 'close-tab') => void) =>
     listen<'new-tab' | 'close-tab'>('tab-shortcut', ({ payload }) => handler(payload)),
 }
