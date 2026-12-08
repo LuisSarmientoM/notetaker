@@ -683,7 +683,8 @@
     const request = focusLine
     if (!view || !request) return
     const line = Math.min(Math.max(1, request.line), view.state.doc.lines)
-    view.dispatch({ selection: { anchor: view.state.doc.line(line).from }, scrollIntoView: true })
+    const anchor = view.state.doc.line(line).from
+    view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
     view.focus()
     onFocusedLine?.(request.nonce)
   })

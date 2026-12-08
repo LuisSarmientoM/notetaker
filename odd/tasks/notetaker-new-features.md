@@ -29,6 +29,7 @@ Delivery: "Por tandas, una rama/PR cada una". Tranche 1 editor (S3, S6–S9), tr
 - [x] T8 — S10 — worker + parent — Tranche 4 on `feat/backups` (from `main`). Commit: `572ffc3`.
 - [x] T9 — S7 — parent — Fold sections and nested lists in reading mode (L10). Commit: see L11.
 - [x] T10 — S2, S3 — parent — Reduce the note toolbar: move outline and split view into the note's actions menu (L10). Commit: see L11.
+- [x] T11 — S3, S5 — parent — Outline and section links keep the current mode and center the heading (L12). Commit: see L13.
 
 ## Log
 
@@ -53,3 +54,5 @@ Delivery: "Por tandas, una rama/PR cada una". Tranche 1 editor (S3, S6–S9), tr
 - L9: Native review of the backups commit (lineage `review-565d32c31276e797`, base `a8847e9`, escalated item 5): five blocking findings, corrected in `b99f723` (160 diff lines). Targeted validator accepted R1-001, R1-003, R3-001 and R3-002 and rejected R1-002 (the metadata manifest cannot detect a same-size edit whose mtime is restored); lineage ended in terminal `native_stop_required` with no continuation — no approval. README wording softened in `0f502d2`. Independent verifier (Risk: item 5): no blocker; S9 and S10 functional checks passed, desktop UI not exercised. Merged into local `main` as `34fde2a`.
 - L10: todo funciona excepto el plegado de secciones y lista en modo lector. [Image #1] Ahora hay demasiadas opciones acá (note toolbar: save state ✓, info, reading/live toggle, actions …, outline, split).
 - L11: T9: reading view wraps top-level sections and list items with nested items in `<details open>` (markdown-it core rule, reading view only, not embeds); jumping to a heading unfolds its ancestors. RED 3 failing tests → GREEN; browser harness folded `uno` and `Código`, markers visible. T10: outline and split toggles moved to the note `…` menu with their shortcuts; toolbar keeps save state, info, mode and `…`. 275 Vitest, check, build pass.
+- L12: navegar desde el schema siempre cambia a moto interactivo y no me deja el contenido clicleado en el centro
+- L13: Outline and `[[Nota#Sección]]` jumps no longer switch reading → live (tasks still do, their line may not be a heading). Editor centers the line (`EditorView.scrollIntoView(..., { y: 'center' })`); reading view marks every host heading with `data-note-heading=<line>` so it jumps without re-rendering (folds and focus survive) and centers it. RED 4 → GREEN; 275 Vitest, check; browser: heading centered (167/167 px), focused, same DOM node, fold kept, focus request cleared.

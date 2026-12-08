@@ -31,7 +31,6 @@ type RenderContext = {
   titles: ReadonlySet<string>
   vaultRoot: string
   chain: readonly string[]
-  headingLine?: number
   // Fold sections and nested list items (the reading view).
   fold?: boolean
   // Image paths in an embed are relative to the embedded note, not its host.
@@ -64,8 +63,10 @@ md.inline.ruler.before('link', 'note_tag', (state, silent) => {
 md.renderer.rules.heading_open = (tokens, index, options, env, renderer) => {
   const context = env as RenderContext | undefined
   const token = tokens[index]
-  if (context?.chain.length === 1 && token.map && token.map[0] + 1 === context.headingLine) {
-    token.attrSet('data-note-heading', String(context.headingLine))
+  // Every heading of the host note carries its body line, so the reading view
+  // can jump to any of them without rendering again.
+  if (context?.chain.length === 1 && token.map) {
+    token.attrSet('data-note-heading', String(token.map[0] + 1))
     token.attrSet('tabindex', '-1')
   }
   return renderer.renderToken(tokens, index, options)
@@ -207,20 +208,20 @@ md.renderer.rules.fold_close = () => '</details>'
 
 export function renderNoteMarkdown(
   source: string, titles: ReadonlySet<string>, vaultRoot: string, noteFolder: string, noteTitle: string,
-  headingLine?: number, fold = false,
+  fold = false,
 ) {
   return renderMarkdown(source, titles, (src, folder) => {
     const path = resolveImageSrc(src, vaultRoot, folder ?? noteFolder)
     return path === null ? null : convertFileSrc(path)
-  }, vaultRoot, noteTitle, headingLine, fold)
+  }, vaultRoot, noteTitle, fold)
 }
 
 export function renderMarkdown(
   source: string, titles: ReadonlySet<string>, imageUrl: (src: string, folder?: string) => string | null,
-  vaultRoot = '', noteTitle = '', headingLine?: number, fold = false,
+  vaultRoot = '', noteTitle = '', fold = false,
 ) {
   const embedFolders: string[] = []
-  const safe = DOMPurify.sanitize(md.render(source, { titles, vaultRoot, chain: [noteTitle], embedFolders, headingLine, fold }), {
+  const safe = DOMPurify.sanitize(md.render(source, { titles, vaultRoot, chain: [noteTitle], embedFolders, fold }), {
     USE_PROFILES: { html: true },
     ALLOW_DATA_ATTR: false,
     ADD_ATTR: ['data-note-title', 'data-note-section', 'data-note-tag', 'data-embed-folder', 'data-note-heading'],

@@ -44,17 +44,17 @@ it('separates a mixed paragraph around embed blocks without invalid paragraph ne
   expect(html).toMatch(/<\/div>\n<p> after<\/p>\n$/u)
 })
 
-it('marks only the requested host heading for a reading-pane jump', () => {
-  renderNoteMarkdown('# Host\n\n![[B]]\n\n## Target', new Set(), '/fixture', '', 'Host', 5)
+it('marks every host heading with its line for reading-pane jumps, but not embedded headings', () => {
+  renderNoteMarkdown('# Host\n\n![[B]]\n\n## Target', new Set(), '/fixture', '', 'Host')
   const html = sanitize.mock.calls[0][0] as string
-  expect(html).toContain('<h1>Host</h1>')
+  expect(html).toContain('<h1 data-note-heading="1" tabindex="-1">Host</h1>')
   expect(html).toContain('<h2>Included</h2>')
   expect(html).toContain('<h2 data-note-heading="5" tabindex="-1">Target</h2>')
   expect(sanitize.mock.calls[0][1].ADD_ATTR).toContain('data-note-heading')
 })
 
 function folded(source: string) {
-  renderNoteMarkdown(source, new Set(), '/fixture', '', 'Host', undefined, true)
+  renderNoteMarkdown(source, new Set(), '/fixture', '', 'Host', true)
   const html = sanitize.mock.calls.at(-1)![0] as string
   sanitize.mockClear()
   return html.replace(/\n/gu, '')
@@ -62,9 +62,9 @@ function folded(source: string) {
 
 it('folds each section of the reading view up to the next heading of the same or higher level', () => {
   expect(folded('# A\ntexto\n## B\nmás\n# C\nfin')).toBe(
-    '<details class="fold-section" open><summary><h1>A</h1></summary><p>texto</p>' +
-    '<details class="fold-section" open><summary><h2>B</h2></summary><p>más</p></details></details>' +
-    '<details class="fold-section" open><summary><h1>C</h1></summary><p>fin</p></details>',
+    '<details class="fold-section" open><summary><h1 data-note-heading="1" tabindex="-1">A</h1></summary><p>texto</p>' +
+    '<details class="fold-section" open><summary><h2 data-note-heading="3" tabindex="-1">B</h2></summary><p>más</p></details></details>' +
+    '<details class="fold-section" open><summary><h1 data-note-heading="5" tabindex="-1">C</h1></summary><p>fin</p></details>',
   )
 })
 
@@ -76,6 +76,6 @@ it('folds list items that have nested items, and leaves flat items alone', () =>
 })
 
 it('keeps text before the first heading outside any fold and does not fold without the reading flag', () => {
-  expect(folded('intro\n# A\nx')).toBe('<p>intro</p><details class="fold-section" open><summary><h1>A</h1></summary><p>x</p></details>')
-  expect(rendered('# A\n- uno\n  - a').replace(/\n/gu, '')).toBe('<h1>A</h1><ul><li>uno<ul><li>a</li></ul></li></ul>')
+  expect(folded('intro\n# A\nx')).toBe('<p>intro</p><details class="fold-section" open><summary><h1 data-note-heading="2" tabindex="-1">A</h1></summary><p>x</p></details>')
+  expect(rendered('# A\n- uno\n  - a').replace(/\n/gu, '')).toBe('<h1 data-note-heading="1" tabindex="-1">A</h1><ul><li>uno<ul><li>a</li></ul></li></ul>')
 })

@@ -506,7 +506,7 @@
     const note = get(activeNote)
     if (!section || !note || titleKey(note.title) !== titleKey(target)) return
     const heading = findSection(note.content, section)
-    if (heading) jumpToBodyLine(heading.line)
+    if (heading) jumpToBodyLine(heading.line, true)
   }
 
   function followBacklink(title: string, _section: string | undefined, pane: PaneSide) {
@@ -720,8 +720,9 @@
     if (isTargetActive() && overlay === null) jumpToBodyLine(task.body_line)
   }
 
-  function jumpToBodyLine(line: number) {
-    if (editorMode === 'preview') setEditorMode('live')
+  /** Headings (outline, section links) can be shown in either mode; other lines need the editor. */
+  function jumpToBodyLine(line: number, heading = false) {
+    if (editorMode === 'preview' && !heading) setEditorMode('live')
     focusLine = { line, nonce: ++focusNonce }
   }
 
@@ -938,7 +939,7 @@
                   </form>
                   {#if editorMode === 'preview'}
                     <Preview content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder}
-                      noteTitle={$activeNote.title} onNote={followNote} onTag={(tag) => openSearch(`t:${tag} `)} onError={showError} />
+                      noteTitle={$activeNote.title} {focusLine} onFocusedLine={clearFocusedLine} onNote={followNote} onTag={(tag) => openSearch(`t:${tag} `)} onError={showError} />
                   {:else}
                     <Editor content={$activeNote.content} titles={knownTitles} vaultRoot={vault} noteFolder={$activeNote.folder} noteTitle={$activeNote.title}
                       locked={busy} {focusLine} onFocusedLine={clearFocusedLine}
@@ -995,7 +996,7 @@
     </main>
     {#if outlineOpen}
       <div id="note-outline" class="outline-pane">
-        <OutlinePanel headings={outline} {busy} onSelect={jumpToBodyLine} />
+        <OutlinePanel headings={outline} {busy} onSelect={(line) => jumpToBodyLine(line, true)} />
       </div>
     {/if}
     <footer class="shortcuts-bar">{@render calendarButton()}{@render shortcutsButton()}</footer>

@@ -6,13 +6,14 @@
   import { renderNoteMarkdown } from '../lib/markdown'
   import { linkPane, type NoteLinkHandler } from '../lib/splitView'
 
-  let { content, titles, vaultRoot, noteFolder, noteTitle, onNote, onTag, onError, focusLine }: {
+  let { content, titles, vaultRoot, noteFolder, noteTitle, onNote, onTag, onError, focusLine, onFocusedLine }: {
     content: string
     titles: ReadonlySet<string>
     vaultRoot: string
     noteFolder: string
     noteTitle: string
     focusLine?: { line: number; nonce: number } | null
+    onFocusedLine?: (nonce: number) => void
     onNote: NoteLinkHandler
     onTag: (tag: string) => void
     onError: (error: unknown) => void
@@ -22,7 +23,7 @@
   const html = $derived.by(() => {
     void $highlightVersion
     void $embedVersion
-    return renderNoteMarkdown(content, titles, vaultRoot, noteFolder, noteTitle, focusLine?.line, true)
+    return renderNoteMarkdown(content, titles, vaultRoot, noteFolder, noteTitle, true)
   })
 
   let host = $state<HTMLDivElement>()
@@ -30,13 +31,14 @@
   $effect(() => {
     void html
     if (!focusLine || focusedNonce === focusLine.nonce) return
-    const heading = host?.querySelector<HTMLElement>('[data-note-heading]')
+    const heading = host?.querySelector<HTMLElement>(`[data-note-heading="${focusLine.line}"]`)
     if (!heading) return
     focusedNonce = focusLine.nonce
     // Unfold every section that contains the target heading.
     for (let fold = heading.closest('details'); fold; fold = fold.parentElement?.closest('details') ?? null) fold.open = true
     heading.focus({ preventScroll: true })
-    heading.scrollIntoView({ block: 'start' })
+    heading.scrollIntoView({ block: 'center' })
+    onFocusedLine?.(focusLine.nonce)
   })
 
   function follow(event: MouseEvent) {
