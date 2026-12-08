@@ -6,7 +6,7 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::Path;
 
-const TRASH: &str = ".papelera";
+pub(crate) const TRASH: &str = ".papelera";
 
 fn invalid_directory(relative: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!(

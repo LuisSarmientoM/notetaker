@@ -29,6 +29,8 @@
   let busy = $state(false)
   let error = $state('')
   let saveError = $state('')
+  let backupNotice = $state('')
+  let backingUp = false
   let saving = $state(false)
   const editorModeKey = 'notetaker:editor-mode'
   let editorMode = $state(readEditorMode())
@@ -177,6 +179,20 @@
         deferredReload = false
         void reloadActive()
       }
+    }
+  }
+
+  async function backupNow() {
+    if (backingUp) return
+    backingUp = true
+    backupNotice = ''
+    error = ''
+    try {
+      backupNotice = `Copia de seguridad creada: ${await api.backupNow()}`
+    } catch (problem) {
+      showError(`No se pudo crear la copia de seguridad: ${describe(problem)}`)
+    } finally {
+      backingUp = false
     }
   }
 
@@ -610,7 +626,7 @@
   <div class="workspace" class:sidebar-collapsed={sidebarCollapsed}>
     <Sidebar items={$notes} {activeTitle} activeFolder={$activeNote?.folder ?? ''} collapsed={sidebarCollapsed}
       {busy} {modifier} onNew={startNew} onDaily={openDaily} onSelect={selectNote} onTemplate={openTemplate} onSearch={openSearch}
-      onTasks={() => openOverlay({ kind: 'tasks' })} onReminders={() => openOverlay({ kind: 'reminders' })} onRename={focusRename}
+      onTasks={() => openOverlay({ kind: 'tasks' })} onReminders={() => openOverlay({ kind: 'reminders' })} onBackup={backupNow} onRename={focusRename}
       onMove={(title) => openOverlay({ kind: 'move', title })}
       onDelete={(title) => openOverlay({ kind: 'delete', title })} />
     <main class="reading-pane">
@@ -665,6 +681,7 @@
       </div>
       <div class="column">
         {#if error || saveError}<p class="error" role="alert">{saveError || error}</p>{/if}
+        {#if backupNotice}<p class="backup-notice" role="status">{backupNotice}</p>{/if}
         {#if creating}
           <form class="create" onsubmit={createNote}>
             <label for="new-title">Nueva nota</label>
@@ -796,6 +813,7 @@
   .create input { min-width: 0; padding: 0.35rem 0.6rem; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--bg-input); }
   .create input::placeholder { color: var(--text-muted); opacity: 1; }
   .error, .welcome .error { color: var(--error); overflow-wrap: anywhere; }
+  .backup-notice { overflow-wrap: anywhere; }
   @media (max-width: 34rem) {
     .workspace { grid-template-columns: minmax(8rem, 36vw) minmax(0, 1fr); }
     .note-controls { padding-inline: 0.85rem; gap: 0.5rem; }

@@ -1,4 +1,5 @@
 mod atomic;
+pub mod backup;
 mod commands;
 pub mod config;
 pub mod daily;
@@ -62,8 +63,14 @@ pub fn run() {
         .setup(|app| {
             let start = || -> Result<(), String> {
                 if let Some(path) = config::load_vault(None).map_err(|err| err.to_string())? {
-                    app.state::<commands::Backend>()
-                        .activate(app.handle(), &path, false)?;
+                    let backend = app.state::<commands::Backend>();
+                    backend.activate(app.handle(), &path, false)?;
+                    let vault = backend.vault_path()?;
+                    std::thread::spawn(move || {
+                        if let Err(err) = backup::create_if_due(&vault) {
+                            eprintln!("could not back up vault: {err}");
+                        }
+                    });
                 }
                 Ok(())
             };
@@ -76,6 +83,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_vault,
             commands::set_vault,
+            commands::backup_now,
             commands::list_notes,
             commands::read_note,
             commands::save_note,

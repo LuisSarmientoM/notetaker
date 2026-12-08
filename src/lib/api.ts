@@ -18,6 +18,7 @@ export type VaultChange = { changed: string[]; removed: string[] }
 export const api = {
   getVault: () => invoke<string | null>('get_vault'),
   setVault: (path: string) => invoke<void>('set_vault', { path }),
+  backupNow: () => invoke<string>('backup_now'),
   listNotes: () => invoke<NoteSummary[]>('list_notes'),
   readNote: (title: string) => invoke<NoteDoc>('read_note', { title }),
   /** Opens or creates the daily note of `date` (`YYYY-MM-DD`, default today). */

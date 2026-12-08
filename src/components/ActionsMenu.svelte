@@ -4,7 +4,7 @@
   import { templatesFolder } from '../lib/sidebar'
   import { formatShortcut, generalShortcuts, type ShortcutModifier } from '../lib/shortcuts'
 
-  let { modifier, collapsed, onSearch, onTasks, onReminders, onNew, onDaily, onTemplate }: {
+  let { modifier, collapsed, onSearch, onTasks, onReminders, onNew, onDaily, onTemplate, onBackup }: {
     modifier: ShortcutModifier
     collapsed: boolean
     onSearch: () => void
@@ -13,6 +13,7 @@
     onNew: (folder?: string) => void
     onDaily: () => void
     onTemplate: (title: string) => void
+    onBackup: () => void
   } = $props()
 
   let open = $state(false)
@@ -28,6 +29,7 @@
     { label: 'Recordatorios', run: onReminders },
     { key: generalShortcuts.newNote.key, label: generalShortcuts.newNote.description, run: () => onNew() },
     { key: generalShortcuts.daily.key, label: 'Nota de hoy', run: onDaily },
+    { label: 'Backup ahora', run: onBackup },
   ])
 
   $effect(() => {

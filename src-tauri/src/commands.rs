@@ -1,12 +1,12 @@
 use crate::index::{Index, NoteSummary, SearchHit, TagCount, TaskHit};
 use crate::vault::{self, Vault};
 use crate::watcher::{self, SelfWrites};
-use crate::{config, meta, recurring, reminders, tasks, template, trash};
+use crate::{backup, config, meta, recurring, reminders, tasks, template, trash};
 use chrono::Local;
 use serde::Serialize;
 use notify::RecommendedWatcher;
 use notify_debouncer_mini::Debouncer;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -70,6 +70,10 @@ impl Backend {
         Ok(())
     }
 
+    pub(crate) fn vault_path(&self) -> Result<PathBuf, String> {
+        self.with_vault(|active| Ok(active.vault.path().to_path_buf()))
+    }
+
     fn with_vault<T>(&self, operation: impl FnOnce(&mut ActiveVault) -> Result<T, String>) -> Result<T, String> {
         let mut active = self.0.lock().map_err(message)?;
         operation(active.as_mut().ok_or("no vault configured")?)
@@ -84,6 +88,16 @@ pub(crate) fn get_vault(state: State<'_, Backend>) -> Result<Option<String>, Str
 #[tauri::command]
 pub(crate) fn set_vault(app: AppHandle, state: State<'_, Backend>, path: String) -> Result<(), String> {
     state.activate(&app, Path::new(&path), true)
+}
+
+#[tauri::command]
+pub(crate) async fn backup_now(state: State<'_, Backend>) -> Result<String, String> {
+    let vault = state.vault_path()?;
+    tauri::async_runtime::spawn_blocking(move || backup::create_now(&vault))
+        .await
+        .map_err(message)?
+        .map(|path| path.to_string_lossy().into_owned())
+        .map_err(message)
 }
 
 #[tauri::command]
