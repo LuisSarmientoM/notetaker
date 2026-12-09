@@ -102,7 +102,12 @@ a { color: var(--link); }
 .preview hr { border: 0; border-block-start: 1px solid var(--border); }
 :is(.preview, .cm-live-block) img { max-width: 100%; }
 :is(.preview, .cm-live-block) table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin-block: 0.8rem; }
-:is(.preview, .cm-live-block) :is(th, td) { padding: 0.35rem 0.7rem; border: 1px solid var(--border); text-align: start; vertical-align: top; }
+:is(.preview, .cm-live-block) :is(th, td) {
+  min-width: 9rem; padding: 0.35rem 0.7rem; border: 1px solid var(--border);
+  text-align: start; vertical-align: top;
+  /* `anywhere` would shrink cells to one character instead of scrolling the table. */
+  overflow-wrap: break-word;
+}
 :is(.preview, .cm-live-block) th { background: var(--bg-input); font-weight: 600; }
 
 .cm-table-editor { max-width: 100%; overflow-x: auto; padding-block: 0.35rem; color: var(--text); }
