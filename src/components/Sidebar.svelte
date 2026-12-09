@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { NoteSummary } from '../lib/api'
-  import { menuAnchor, type MenuEntry, type Point } from '../lib/contextMenu'
+  import { menuAnchor, pinMenuEntry, type MenuEntry, type Point } from '../lib/contextMenu'
   import type { ShortcutModifier } from '../lib/shortcuts'
   import { buildSidebar, expandNoteAncestors } from '../lib/sidebar'
   import { titleKey } from '../lib/stores'
@@ -10,10 +10,12 @@
   import FolderTree from './FolderTree.svelte'
 
   let {
-    items, activeTitle, activeFolder, collapsed, busy, modifier, onNew,
-    onDaily, onSelect, onTemplate, onSearch, onTasks, onReminders, onRename, onMove, onDelete,
+    items, pins, pinnedKeys, activeTitle, activeFolder, collapsed, busy, modifier, onNew,
+    onDaily, onSelect, onTemplate, onSearch, onTasks, onReminders, onBackup, onRename, onMove, onDelete, onSetPinned,
   }: {
     items: NoteSummary[]
+    pins: string[]
+    pinnedKeys: ReadonlySet<string>
     activeTitle: string | null
     activeFolder: string
     collapsed: boolean
@@ -26,9 +28,11 @@
     onSearch: () => void
     onTasks: () => void
     onReminders: () => void
+    onBackup: () => void
     onRename: (title: string) => void
     onMove: (title: string) => void
     onDelete: (title: string) => void
+    onSetPinned: (title: string, pinned: boolean) => void
   } = $props()
 
   const storageKey = 'notetaker:expanded-folders'
@@ -37,7 +41,14 @@
   let expandedFolders = $state(readExpandedFolders())
   let view = $state<View>(readView())
   const sections = $derived(buildSidebar(items))
-  type MenuTarget = { title: string; folder: string } | { folder: string }
+  const pinnedNotes = $derived.by(() => {
+    const byTitle = new Map(items.map((item) => [titleKey(item.title), item]))
+    return pins.flatMap((title) => {
+      const item = byTitle.get(titleKey(title))
+      return item ? [item] : []
+    })
+  })
+  type MenuTarget = { title: string; folder: string; inFooter?: boolean } | { folder: string }
   let context = $state.raw<{ anchor: Point; target: MenuTarget; trigger: HTMLElement } | null>(null)
 
   function showContext(event: MouseEvent | KeyboardEvent, target: MenuTarget) {
@@ -57,6 +68,10 @@
       { label: 'Abrir', run: () => onSelect(title) },
       { label: 'Renombrar', run: () => onRename(title) },
       { label: 'Mover…', run: () => onMove(title) },
+      pinMenuEntry(title, pinnedKeys.has(titleKey(title)), (title, pinned) => {
+        if (!pinned && target.inFooter) document.getElementById(`sidebar-tab-${view}`)?.focus()
+        onSetPinned(title, pinned)
+      }),
       add,
       null,
       { label: 'Eliminar', run: () => onDelete(title), danger: true },
@@ -116,10 +131,23 @@
     tabindex={view === id ? 0 : -1} onclick={() => setView(id)} onkeydown={moveView}>{label}</button>
 {/snippet}
 
+{#snippet noteRow({ title, folder, source }: NoteSummary, inFooter = false)}
+  {@const active = activeTitle !== null && titleKey(title) === titleKey(activeTitle)}
+  <li>
+    <button type="button" class="row" class:active aria-current={active ? 'true' : undefined} aria-haspopup="menu"
+      title={folder ? `${folder}/${title}` : title}
+      onclick={() => onSelect(title)} oncontextmenu={(event) => showContext(event, { title, folder, inFooter })}
+      onkeydown={(event) => showContext(event, { title, folder, inFooter })}>
+      <span class="item-title">{title}</span>
+      {#if source === 'agent'}<span class="agent-dot" title="Creada por un agente"><span class="visually-hidden">(agente)</span></span>{/if}
+    </button>
+  </li>
+{/snippet}
+
 <aside id="notes-sidebar" aria-label="Notas" hidden={collapsed}>
   <header>
     <strong>Notetaker</strong>
-    <ActionsMenu {modifier} {collapsed} {onNew} {onDaily} {onTemplate} {onSearch} {onTasks} {onReminders} />
+    <ActionsMenu {modifier} {collapsed} {onNew} {onDaily} {onTemplate} {onSearch} {onTasks} {onReminders} {onBackup} />
   </header>
   <div class="views" role="tablist" aria-label="Vista del panel">
     {@render tab('recent', 'Recientes')}
@@ -131,17 +159,8 @@
         <p>Sin notas</p>
       {:else}
         <ul>
-          {#each sections.recent as { title, folder, source } (title)}
-            {@const active = activeTitle !== null && titleKey(title) === titleKey(activeTitle)}
-            <li>
-              <button type="button" class="row" class:active aria-current={active ? 'true' : undefined} aria-haspopup="menu"
-                title={folder ? `${folder}/${title}` : title}
-                onclick={() => onSelect(title)} oncontextmenu={(event) => showContext(event, { title, folder })}
-                onkeydown={(event) => showContext(event, { title, folder })}>
-                <span class="item-title">{title}</span>
-                {#if source === 'agent'}<span class="agent-dot" title="Creada por un agente"><span class="visually-hidden">(agente)</span></span>{/if}
-              </button>
-            </li>
+          {#each sections.recent as note (note.title)}
+            {@render noteRow(note)}
           {/each}
         </ul>
       {/if}
@@ -151,6 +170,16 @@
       <FolderTree tree={sections.tree} {expandedFolders} {activeTitle} onToggle={toggleFolder} {onSelect} onContext={showContext} />
     {/if}
   </div>
+  {#if pinnedNotes.length}
+    <footer aria-labelledby="pinned-notes-label">
+      <h2 id="pinned-notes-label">Fijadas</h2>
+      <ul>
+        {#each pinnedNotes as note (note.title)}
+          {@render noteRow(note, true)}
+        {/each}
+      </ul>
+    </footer>
+  {/if}
 </aside>
 
 {#if context}
@@ -192,6 +221,8 @@
     background: var(--bg-input); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
   }
   .scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 0.6rem 1rem; }
+  footer { max-block-size: 40%; overflow: auto; border-block-start: 1px solid var(--border); padding: 0.6rem; }
+  h2 { margin: 0 0.5rem 0.3rem; color: var(--text-muted); font-size: 0.82rem; font-weight: 600; }
   ul { list-style: none; margin: 0; padding: 0; }
   li + li { margin-top: 0.1rem; }
   button {

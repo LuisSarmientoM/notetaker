@@ -19,6 +19,15 @@
   --note-em: #a9c1c6;
   --note-code: #e6ae55;
   --note-quote: #8fa5aa;
+  /* Code tokens, in the editor and in rendered code blocks. */
+  --code-keyword: #c792ea;
+  --code-string: #9ccc65;
+  --code-number: #f78c6c;
+  --code-comment: #6b8288;
+  --code-type: #ffcb6b;
+  --code-function: #82aaff;
+  --code-property: #89ddff;
+  --code-plain: #d3e0e2;
 
   color-scheme: dark;
   font-family: system-ui, -apple-system, sans-serif;
@@ -81,14 +90,51 @@ a { color: var(--link); }
 .preview strong { color: var(--note-strong); }
 .preview em { color: var(--note-em); }
 :is(.preview, .cm-live-block) code { color: var(--note-code); }
+:is(.preview, .cm-live-block) pre code { color: var(--code-plain); background: none; }
+:is(.preview, .cm-editor) .tok-keyword { color: var(--code-keyword); }
+:is(.preview, .cm-editor) :is(.tok-string, .tok-string2) { color: var(--code-string); }
+:is(.preview, .cm-editor) :is(.tok-number, .tok-bool, .tok-atom) { color: var(--code-number); }
+:is(.preview, .cm-editor) .tok-comment { color: var(--code-comment); font-style: italic; }
+:is(.preview, .cm-editor) :is(.tok-typeName, .tok-className, .tok-namespace) { color: var(--code-type); }
+:is(.preview, .cm-editor) .tok-function { color: var(--code-function); }
+:is(.preview, .cm-editor) .tok-propertyName { color: var(--code-property); }
 .preview blockquote { color: var(--note-quote); margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 2px solid var(--border); }
 .preview hr { border: 0; border-block-start: 1px solid var(--border); }
 :is(.preview, .cm-live-block) img { max-width: 100%; }
 :is(.preview, .cm-live-block) table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin-block: 0.8rem; }
-:is(.preview, .cm-live-block) :is(th, td) { padding: 0.35rem 0.7rem; border: 1px solid var(--border); text-align: start; vertical-align: top; }
+:is(.preview, .cm-live-block) :is(th, td) {
+  min-width: 9rem; padding: 0.35rem 0.7rem; border: 1px solid var(--border);
+  text-align: start; vertical-align: top;
+  /* `anywhere` would shrink cells to one character instead of scrolling the table. */
+  overflow-wrap: break-word;
+}
 :is(.preview, .cm-live-block) th { background: var(--bg-input); font-weight: 600; }
 
+.cm-table-editor { max-width: 100%; overflow-x: auto; padding-block: 0.35rem; color: var(--text); }
+.cm-table-editor table { border-collapse: collapse; margin-block-start: 0.3rem; }
+.cm-table-editor :is(th, td) { padding: 0.2rem; border: 1px solid var(--border); vertical-align: top; }
+.cm-table-editor th { background: var(--bg-input); }
+.cm-table-editor input {
+  width: 11em; padding: 0.25rem 0.4rem; background: var(--bg-input);
+  border: 1px solid transparent; border-radius: 0.25rem;
+}
+.cm-table-editor input:focus { outline: 0; border-color: var(--accent); background: var(--bg-active); }
+.cm-table-controls { display: flex; flex-wrap: wrap; gap: 0.2rem; }
+.cm-table-editor th .cm-table-controls { margin-block-start: 0.2rem; }
+.cm-table-editor .cm-table-controls-cell { border: 0; }
+.cm-table-editor button {
+  padding: 0.15rem 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem;
+  color: var(--text-muted); background: var(--bg-input); font-size: 0.8em;
+}
+.cm-table-editor button:hover:not(:disabled) { color: var(--text); background: var(--bg-active); }
+.cm-table-editor button:disabled { opacity: 0.5; }
+
 .cm-live-block { padding-block: 0.25rem; }
+.note-embed { margin-block: 0.5rem; border: 1px solid var(--border); border-radius: 0.4rem; padding: 0.35rem 0.7rem; }
+.note-embed-header { display: block; font-size: 0.85em; font-weight: 600; }
+.note-embed-notice { color: var(--text-muted); }
+.note-embed > :nth-child(2) { margin-block-start: 0.35rem; }
+.note-embed > :last-child { margin-block-end: 0; }
 .cm-live-task { margin-inline: 0 0.15em; vertical-align: middle; accent-color: var(--accent); }
 .cm-live-wiki { cursor: pointer; }
 .cm-line:is(.cm-live-h1, .cm-live-h2, .cm-live-h3, .cm-live-h4, .cm-live-h5, .cm-live-h6) { font-weight: 600; }
@@ -98,3 +144,19 @@ a { color: var(--link); }
 .cm-live-h4 { font-size: 1.16em; }
 .cm-live-h5 { font-size: 1.08em; }
 .cm-live-h6 { font-size: 1em; }
+
+/* Reading-view folds: the marker sits in the left margin like the editor's fold gutter. */
+.preview details > summary { list-style: none; position: relative; cursor: pointer; }
+.preview details > summary::-webkit-details-marker { display: none; }
+.preview details > summary::before {
+  content: '▾'; position: absolute; left: -1.1rem; top: 0; color: var(--text-muted);
+  opacity: 0; transition: opacity 120ms;
+}
+.preview details:not([open]) > summary::before { content: '▸'; opacity: 1; }
+.preview :is(details > summary:hover, details > summary:focus-visible)::before { opacity: 1; }
+.preview details.fold-section > summary::before { line-height: inherit; top: 50%; transform: translateY(-50%); }
+.preview details.fold-section > summary > :is(h1, h2, h3, h4, h5, h6) { display: inline-block; margin-block: 0.67em; }
+.preview details:not([open]) > summary::after { content: ' …'; color: var(--text-muted); }
+.preview details.fold-item > summary { display: list-item; list-style: none; }
+/* List items already have a bullet in the margin: put the fold marker before it. */
+.preview details.fold-item > summary::before { left: -2.1rem; }

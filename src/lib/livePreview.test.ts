@@ -2,7 +2,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
-import { collectBlocks, collectInline, parseEditorMode, parseTaskLine, toggleTaskChange } from './livePreview'
+import { collectBlocks, collectInline, parseEditorMode, parseTaskLine, tableBlockAt, toggleTaskChange } from './livePreview'
 
 function editor(doc: string, selection = EditorSelection.single(0), readOnly = false) {
   return EditorState.create({
@@ -63,6 +63,13 @@ describe('live inline decorations', () => {
   })
 })
 
+it('carries section destinations and never double-decorates embeds as wiki links', () => {
+  const state = editor('\n[[ Nota # Sección ]] [[#Local]] ![[Nota#Sección]]')
+  expect(inline(state).wikiLinks.map(({ title, section }) => [title, section])).toEqual([
+    ['Nota', 'Sección'], ['', 'Local'],
+  ])
+})
+
 describe('live task checkboxes', () => {
   it.each([
     ['- [ ]', { mark: 3, checked: false, text: '' }],
@@ -110,6 +117,38 @@ describe('live block widgets', () => {
       { from: doc.indexOf(table), to: doc.indexOf(table) + table.length, kind: 'table', source: table },
       { from: doc.length, to: doc.length, kind: 'image', source: '![foto](../attachments/a.png)' },
     ])
+  })
+
+  it('renders standalone embeds as blocks away from the cursor, but not inside code', () => {
+    const source = '![[Nota#Sección]]'
+    const state = editor(`active\n\n${source}\n\n~~~\n![[Ignored]]\n~~~`)
+    expect(collectBlocks(state).map(({ kind, source }) => [kind, source])).toEqual([
+      ['embed', source], ['code', '~~~\n![[Ignored]]\n~~~'],
+    ])
+    expect(collectBlocks(state.update({ selection: { anchor: 8 } }).state).map(({ kind }) => kind)).toEqual(['code'])
+  })
+
+  it('shows mixed-line embeds below their source without treating them as Markdown images', () => {
+    const state = editor('active\n\nbefore ![[One]] and ![[Two]](url)\n\n`![[Not an embed]]`\n\n![photo](a.png)')
+    expect(collectBlocks(state)).toEqual([
+      { from: state.doc.line(3).to, to: state.doc.line(3).to, kind: 'embed', source: '![[One]]' },
+      { from: state.doc.line(3).to, to: state.doc.line(3).to, kind: 'embed', source: '![[Two]]' },
+      { from: state.doc.length, to: state.doc.length, kind: 'image', source: '![photo](a.png)' },
+    ])
+  })
+
+  it('locates the current table at its exact start and separates container prefixes', () => {
+    const nested = '> | A | B |\n> | --- | --- |\n> | [[Note]] | b |'
+    const state = editor(`intro\n\n${nested}\n\nafter`)
+    const from = state.doc.line(3).from
+    expect(tableBlockAt(state, from)).toEqual({
+      from, to: from + nested.length, source: '| A | B |\n| --- | --- |\n| [[Note]] | b |',
+      firstPrefix: '> ', continuationPrefix: '> ',
+    })
+    expect(tableBlockAt(state, from + 1)).toBeUndefined()
+    const moved = state.update({ changes: { from: 0, insert: 'new ' } }).state
+    expect(tableBlockAt(moved, from)).toBeUndefined()
+    expect(tableBlockAt(moved, from + 4)?.from).toBe(from + 4)
   })
 
   it('reveals blocks when touched by any selection, but keeps an image below its raw source', () => {

@@ -1,4 +1,5 @@
 use crate::index::{Changes, Error, Index};
+use crate::{hidden, pins};
 use crate::vault::{Fingerprint, NoteFile, Vault};
 use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
@@ -38,6 +39,14 @@ pub fn watch(
     })?;
     watcher.watcher().watch(root, RecursiveMode::Recursive)?;
     Ok(watcher)
+}
+
+/// The backend watches the canonical vault root. A directory event can also
+/// indicate a replacement or removal of the whole metadata directory.
+pub fn pins_changed(vault: &Vault, paths: &[PathBuf]) -> bool {
+    let folder = hidden::folder(vault);
+    let ledger = folder.join(pins::FILE);
+    paths.iter().any(|path| path == &ledger || path == &folder)
 }
 
 /// A visible path inside the vault that is (or was) a directory.

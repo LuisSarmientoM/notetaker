@@ -44,11 +44,39 @@ describe('shortcut help', () => {
 
   it('lists every requested key in its group', () => {
     expect(shortcutGroups.map(({ title, shortcuts }) => [title, shortcuts.map(({ key }) => key)])).toEqual([
-      ['General', ['n', 'k', 'e', 'b', 'd', 'Shift+C', 't', 'Shift+T', 'w', '?']],
-      ['Editor', ['[[', '#', 'Tab', 'Pegar imagen']],
+      ['General', ['n', 'k', 'e', 'b', 'Shift+O', '\\', 'd', 'Shift+C', 't', 'Shift+T', 'w', '?']],
+      ['Editor', ['[[', '#', 'Tab', 'Pegar imagen', '▾ en el margen', 'Tab/⇧Tab en listas']],
       ['Pestañas de notas', ['←/→', 'Inicio/Fin', 'Enter/Espacio', 'Supr']],
       ['Búsqueda', ['↑/↓', 'Enter', 'Tab', 'Esc']],
     ])
+  })
+})
+
+describe('outline shortcut', () => {
+  it('opens the outline only with Cmd/Ctrl+Shift+O and describes it in shortcut help', () => {
+    expect(shortcutForEvent(pressed('O', { metaKey: true, shiftKey: true }))).toBe('outline')
+    expect(shortcutForEvent(pressed('O', { ctrlKey: true, shiftKey: true }))).toBe('outline')
+    expect(shortcutForEvent(pressed('o', { metaKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed('O', { shiftKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed('O', { ctrlKey: true, shiftKey: true, altKey: true }))).toBeUndefined()
+    expect(shortcutGroups[0].shortcuts.find(({ key }) => key === 'Shift+O')).toEqual({
+      key: 'Shift+O', description: 'Esquema de la nota',
+    })
+  })
+})
+
+describe('split shortcut', () => {
+  it('maps an unshifted backslash with either primary modifier and lists it in help', () => {
+    expect(shortcutForEvent(pressed('\\', { metaKey: true }))).toBe('split')
+    expect(shortcutForEvent(pressed('\\', { ctrlKey: true }))).toBe('split')
+    expect(shortcutForEvent(pressed('\\'))).toBeUndefined()
+    expect(shortcutForEvent(pressed('\\', { ctrlKey: true, shiftKey: true }))).toBeUndefined()
+    expect(shortcutForEvent(pressed('\\', { metaKey: true, altKey: true }))).toBeUndefined()
+    expect(formatShortcut('\\', '⌘')).toBe('⌘\\')
+    expect(formatShortcut('\\', 'Ctrl')).toBe('Ctrl+\\')
+    expect(shortcutGroups[0].shortcuts.find(({ key }) => key === '\\')).toEqual({
+      key: '\\', description: 'Dividir la vista',
+    })
   })
 })
 

@@ -85,6 +85,28 @@ fn index_searches_and_updates_relationships() {
 }
 
 #[test]
+fn section_links_and_embeds_index_the_note_and_keep_fragments_on_rename() {
+    let root = tempdir().unwrap();
+    let data = tempdir().unwrap();
+    let vault = Vault::new(root.path());
+    vault.create("Nota", "## Local\n[[#Local]]").unwrap();
+    vault.create("Link", "[[ nota # Sección ]] [[Nota#Other]] [[#Local]]").unwrap();
+    vault.create("Embed", "![[Nota#Sección]] [[Notebook#Other]]").unwrap();
+    let mut index = Index::open(data.path(), vault.path()).unwrap();
+    assert_eq!(index.backlinks("Nota").unwrap(), ["Embed", "Link", "Nota"]);
+    assert!(index.backlinks("Nota#Sección").unwrap().is_empty());
+
+    vault.rename("Nota", "New").unwrap();
+    assert!(vault.read("Nota").is_err());
+    assert_eq!(vault.read("Link").unwrap(), "[[New# Sección ]] [[New#Other]] [[#Local]]");
+    assert_eq!(vault.read("Embed").unwrap(), "![[New#Sección]] [[Notebook#Other]]");
+    assert_eq!(vault.read("New").unwrap(), "## Local\n[[#Local]]");
+    index.sync_with_vault(&vault).unwrap();
+    assert!(index.backlinks("Nota").unwrap().is_empty());
+    assert_eq!(index.backlinks("New").unwrap(), ["Embed", "Link", "New"]);
+}
+
+#[test]
 fn missing_and_corrupt_index_are_rebuilt_on_open() {
     let root = tempdir().unwrap();
     let data = tempdir().unwrap();

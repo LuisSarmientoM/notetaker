@@ -6,6 +6,8 @@ export const generalShortcuts = {
   search: { key: 'k', description: 'Buscar' },
   preview: { key: 'e', description: 'Alternar entre vista en vivo y lectura' },
   sidebar: { key: 'b', description: 'Mostrar u ocultar la barra lateral' },
+  outline: { key: 'Shift+O', description: 'Esquema de la nota' },
+  split: { key: '\\', description: 'Dividir la vista' },
   daily: { key: 'd', description: 'Nota del día' },
   calendar: { key: 'Shift+C', description: 'Calendario' },
   tasks: { key: 't', description: 'Tareas' },
@@ -25,6 +27,8 @@ export const shortcutGroups = [
       { key: '#', description: 'Autocompletar etiquetas' },
       { key: 'Tab', description: 'Aceptar la sugerencia' },
       { key: 'Pegar imagen', description: 'Guardar la imagen en attachments/' },
+      { key: '▾ en el margen', description: 'Plegar o desplegar una sección o una lista' },
+      { key: 'Tab/⇧Tab en listas', description: 'Anidar o desanidar el elemento con sus subelementos' },
     ],
   },
   {

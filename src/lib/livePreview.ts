@@ -1,11 +1,12 @@
 import { syntaxTree } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
-import { inlineMarks } from './markdown'
+import { inlineMarks, parseNoteTarget } from './markdown'
+import type { NoteTarget } from './embeds'
 
 type Span = { from: number; to: number }
 type Task = Span & { checked: boolean }
-type WikiLink = Span & { title: string }
-type Block = Span & { kind: 'code' | 'table' | 'image'; source: string }
+type WikiLink = Span & NoteTarget
+type Block = Span & { kind: 'code' | 'table' | 'image' | 'embed'; source: string }
 
 export type EditorMode = 'live' | 'preview'
 
@@ -121,12 +122,12 @@ export function collectInline(state: EditorState, visible: readonly Span[]) {
         if (task && task.from < range.to && task.to > range.from) tasks.set(task.from, task)
       }
       for (const match of line.text.matchAll(inlineMarks())) {
-        const title = match[1]?.trim()
-        if (!title) continue
+        const target = match[1] && !match[0].startsWith('!') ? parseNoteTarget(match[1]) : undefined
+        if (!target) continue
         const from = line.from + match.index
         const to = from + match[0].length
         if (to <= range.from || from >= range.to || inside(state, from, wikiExcluded)) continue
-        wikiLinks.set(from, { from, to, title })
+        wikiLinks.set(from, { from, to, ...target })
         hide(from, from + 2)
         hide(to - 2, to)
       }
@@ -142,12 +143,39 @@ export function collectInline(state: EditorState, visible: readonly Span[]) {
   }
 }
 
+function blockRange(state: EditorState, node: Span): Span {
+  return { from: state.doc.lineAt(node.from).from, to: state.doc.lineAt(node.to).to }
+}
+
+export function tableBlockAt(state: EditorState, from: number) {
+  const line = state.doc.lineAt(from)
+  if (from !== line.from) return
+  for (let node = syntaxTree(state).resolve(line.to, -1); node; ) {
+    if (node.name === 'Table') {
+      const range = blockRange(state, node)
+      if (range.from !== from) return
+      const header = node.getChild('TableHeader')
+      const delimiter = node.getChild('TableDelimiter')
+      if (!header || !delimiter) return
+      const rows = [header, delimiter, ...node.getChildren('TableRow')]
+      // Strip Markdown container prefixes for editing and restore them when writing.
+      return {
+        ...range,
+        source: rows.map((row) => state.sliceDoc(row.from, state.doc.lineAt(row.from).to)).join('\n'),
+        firstPrefix: state.sliceDoc(from, header.from),
+        continuationPrefix: state.sliceDoc(state.doc.lineAt(delimiter.from).from, delimiter.from),
+      }
+    }
+    if (!node.parent) break
+    node = node.parent
+  }
+}
+
 export function collectBlocks(state: EditorState): Block[] {
   const blocks: Block[] = []
   syntaxTree(state).iterate({ enter(node) {
     if (node.name === 'FencedCode' || node.name === 'Table') {
-      const from = state.doc.lineAt(node.from).from
-      const to = state.doc.lineAt(node.to).to
+      const { from, to } = blockRange(state, node)
       if (!touchesSelection(state, from, to)) {
         blocks.push({
           from, to, kind: node.name === 'Table' ? 'table' : 'code', source: state.sliceDoc(from, to),
@@ -155,6 +183,15 @@ export function collectBlocks(state: EditorState): Block[] {
         return false
       }
     } else if (node.name === 'Image') {
+      // Lezer sees the nested brackets as an image label, even without a URL.
+      const match = inlineMarks().exec(state.sliceDoc(node.from, node.to))
+      if (match?.index === 0 && match[0].startsWith('!') && match[1] && parseNoteTarget(match[1])) {
+        const { from, to, text } = state.doc.lineAt(node.from)
+        if (!touchesSelection(state, from, to)) {
+          blocks.push({ from: text.trim() === match[0] ? from : to, to, kind: 'embed', source: match[0] })
+        }
+        return false
+      }
       // Only inline images can be rendered in isolation from the rest of the note.
       const [, , destination] = node.node.getChildren('LinkMark')
       if (destination && state.sliceDoc(destination.from, destination.to) === '(') {

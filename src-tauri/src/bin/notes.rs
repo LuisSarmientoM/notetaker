@@ -2,12 +2,12 @@
 //!
 //! Note content is read from stdin. File changes go through `vault` and update
 //! the index. `delete` moves a note to the hidden `.papelera/` folder; each
-//! command except the read-only `tui` purges trash from earlier calendar months
+//! command except `tui` and `backup` purges trash from earlier calendar months
 //! before running.
 
 use chrono::Local;
 use clap::{Parser, Subcommand};
-use notetaker_lib::{config, daily::daily_location, index::Index, meta, tasks, template, trash, tui, vault};
+use notetaker_lib::{backup, config, daily::daily_location, index::Index, meta, pins, tasks, template, trash, tui, vault};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -47,6 +47,12 @@ enum Command {
     Move { title: String, folder: String },
     /// Move a note to recoverable trash in .papelera/ until the end of the month
     Delete { title: String },
+    /// Pin an existing note at the end of the sidebar's pinned list
+    Pin { title: String },
+    /// Remove a pin without changing the note
+    Unpin { title: String },
+    /// List pinned notes in sidebar order, one title per line
+    Pins,
     /// Print a note's content
     Read { title: String },
     /// Full-text search: one `<title>\t<snippet>` line per result
@@ -74,6 +80,8 @@ enum Command {
         #[command(subcommand)]
         action: Option<DailyAction>,
     },
+    /// Create a compressed vault backup immediately and print its path
+    Backup,
     /// Browse, search and read notes in a terminal UI (read-only)
     ///
     /// Keys: j/k move, Enter read, / search, Esc clear or back, d today's
@@ -155,7 +163,11 @@ fn run(cli: Cli) -> Result<(), String> {
         return Err("notes tui needs an interactive terminal".to_owned());
     }
     let vault = vault::Vault::new(resolve_vault(cli.vault)?);
-    // The TUI is read-only, so it skips the trash purge every other command runs.
+    // Neither the backup nor the read-only TUI needs to modify the vault.
+    if let Command::Backup = cli.command {
+        let path = backup::create_now(vault.path()).map_err(|err| err.to_string())?;
+        return writeln!(io::stdout().lock(), "{}", path.display()).map_err(|err| err.to_string());
+    }
     if let Command::Tui = cli.command {
         let index = synced_index(&vault)?;
         return tui::run(vault, index);
@@ -225,6 +237,14 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             print(&format!("deleted: {} (moved to {destination})\n", file.title))
         }
+        Command::Pin { title } => pins::pin(&vault, &title).map_err(|e| e.to_string()),
+        Command::Unpin { title } => pins::unpin(&vault, &title).map_err(|e| e.to_string()),
+        Command::Pins => {
+            for title in pins::list(&vault).map_err(|e| e.to_string())? {
+                print(&format!("{title}\n"))?;
+            }
+            Ok(())
+        }
         Command::Read { title } => {
             let content = vault.read(&title).map_err(|e| e.to_string())?;
             print(&content)
@@ -279,7 +299,7 @@ fn run(cli: Cli) -> Result<(), String> {
             reindex(&vault, &file.title);
             print(&format!("{verb}: {title}\n"))
         }
-        Command::Tui => unreachable!("handled before stdout is locked"),
+        Command::Backup | Command::Tui => unreachable!("handled before stdout is locked"),
         Command::Tags => {
             let index = synced_index(&vault)?;
             for tag in index.list_tags().map_err(|e| e.to_string())? {

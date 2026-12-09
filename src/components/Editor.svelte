@@ -7,7 +7,7 @@
   import { isolateHistory } from '@codemirror/commands'
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
   import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
-  import { tags as t } from '@lezer/highlight'
+  import { classHighlighter, tags as t } from '@lezer/highlight'
   import { Annotation, Compartment, EditorState, Facet, Prec, StateField, Transaction } from '@codemirror/state'
   import type { SelectionRange } from '@codemirror/state'
   import { Decoration, EditorView, keymap, MatchDecorator, ViewPlugin, WidgetType } from '@codemirror/view'
@@ -17,12 +17,21 @@
   import { completionTrigger, linkApply, rankCompletions } from '../lib/completion'
   import { menuAnchor, opensContextMenu, type MenuEntry, type Point } from '../lib/contextMenu'
   import { toggleInline, toggleLine, type InlineFormat, type LineFormat } from '../lib/format'
-  import { collectBlocks, collectInline, toggleTaskChange } from '../lib/livePreview'
-  import { inlineMarks, renderNoteMarkdown, startsTag } from '../lib/markdown'
+  import { findCodeLanguage, highlightVersion } from '../lib/codeHighlight'
+  import { embedVersion, type NoteTarget } from '../lib/embeds'
+  import { noteOutline } from '../lib/outline'
+  import { noteFolding } from '../lib/folding'
+  import { indentListItems, outdentListItems } from '../lib/lists'
+  import { collectBlocks, collectInline, tableBlockAt, toggleTaskChange } from '../lib/livePreview'
+  import { deleteColumn, deleteRow, formatTable, insertColumn, insertRow, parseTable, setAlign, setCell } from '../lib/tables'
+  import type { MarkdownTable, TableAlignment } from '../lib/tables'
+  import { inlineMarks, parseNoteTarget, renderNoteMarkdown, startsTag } from '../lib/markdown'
   import { notes, tags, titleKey } from '../lib/stores'
   import ContextMenu from './ContextMenu.svelte'
 
-  let { content, titles, vaultRoot, noteFolder, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
+  import { linkPane, type NoteLinkHandler } from '../lib/splitView'
+
+  let { content, titles, vaultRoot, noteFolder, noteTitle, locked, focusLine = null, onFocusedLine, onNote, onEdit, onError }: {
     content: string
     titles: ReadonlySet<string>
     vaultRoot: string
@@ -30,7 +39,8 @@
     locked: boolean
     focusLine?: { line: number; nonce: number } | null
     onFocusedLine?: (nonce: number) => void
-    onNote: (title: string) => void
+    noteTitle: string
+    onNote: NoteLinkHandler
     onEdit: (content: string) => void
     onError: (error: unknown) => void
   } = $props()
@@ -49,6 +59,7 @@
   let context = $state.raw<{ anchor: Point; editor: EditorView; restoreFocus: () => void } | null>(null)
 
   function showContext(event: MouseEvent | KeyboardEvent, editor: EditorView) {
+    if (event.target instanceof Element && event.target.closest('.cm-table-editor')) return
     const keyboard = 'key' in event
     if (keyboard && (!opensContextMenu(event) || event.defaultPrevented)) return
     const focused = keyboard && event.target instanceof HTMLElement ? event.target : editor.contentDOM
@@ -69,6 +80,13 @@
         else focused.focus({ preventScroll: true })
       },
     }
+  }
+
+  function listCommand(editor: EditorView, command: typeof indentListItems) {
+    const spec = !locked && command(editor.state)
+    if (!spec) return false
+    if (spec.changes) editor.dispatch(spec)
+    return true
   }
 
   function canEdit(editor: EditorView) {
@@ -175,6 +193,19 @@
     return false
   }
 
+  function linkOption(label: string, detail: string): Completion {
+    return {
+      label, detail,
+      apply(editor, completion, from, to) {
+        const insert = linkApply(label, editor.state.sliceDoc(to, to + 2))
+        editor.dispatch({
+          ...insertCompletionText(editor.state, insert, from, to),
+          annotations: pickedCompletion.of(completion),
+        })
+      },
+    }
+  }
+
   const source: CompletionSource = ({ state, pos }) => {
     if (state.readOnly || inCode(state, pos, 0)) return null
     const line = state.doc.lineAt(pos)
@@ -182,20 +213,22 @@
     if (!trigger) return null
 
     const from = line.from + trigger.from
+    if (trigger.kind === 'section') {
+      const open = line.text.lastIndexOf('[[', trigger.from - 1)
+      if (inCode(state, line.from + open)) return null
+      const completion = (body: string) => {
+        const headings = noteOutline(body).filter(({ text }) => !text.includes(']'))
+        const options = rankCompletions(headings, trigger.query, ({ text }) => text)
+          .map(({ text, level }) => linkOption(text, '#'.repeat(level)))
+        return options.length ? { from, options, filter: false } : null
+      }
+      if (!trigger.title || titleKey(trigger.title) === titleKey(noteTitle)) return completion(state.doc.toString())
+      return api.readNote(trigger.title).then(({ body }) => completion(body), () => null)
+    }
     if (inCode(state, from - (trigger.kind === 'link' ? 2 : 1))) return null
 
     const options = trigger.kind === 'link'
-      ? rankCompletions(get(notes), trigger.query, ({ title }) => title).map(({ title, folder }) => ({
-          label: title,
-          detail: folder,
-          apply(editor: EditorView, completion: Completion, from: number, to: number) {
-            const insert = linkApply(title, editor.state.sliceDoc(to, to + 2))
-            editor.dispatch({
-              ...insertCompletionText(editor.state, insert, from, to),
-              annotations: pickedCompletion.of(completion),
-            })
-          },
-        }))
+      ? rankCompletions(get(notes), trigger.query, ({ title }) => title).map(({ title, folder }) => linkOption(title, folder))
       : rankCompletions(get(tags), trigger.query, ({ tag }) => tag, ({ count }) => count).map(({ tag, count }) => ({
           label: tag,
           detail: String(count),
@@ -209,8 +242,9 @@
       decorate(add, from, to, match, editor) {
         if (inCode(editor.state, from)) return
         if (match[1] !== undefined) {
-          const title = match[1].trim()
-          if (title) add(from, to, knownTitles.has(titleKey(title)) ? wiki : broken)
+          if (match[0].startsWith('!')) return
+          const target = parseNoteTarget(match[1])
+          if (target) add(from, to, !target.title || knownTitles.has(titleKey(target.title)) ? wiki : broken)
         } else {
           const line = editor.state.doc.lineAt(from)
           if (startsTag(line.text, from - line.from)) add(from, to, tag)
@@ -289,9 +323,9 @@
         element.title = 'Mostrar código fuente del bloque'
         element.addEventListener('click', (event) => {
           event.preventDefault()
-          const title = noteLinkTarget(event, 'a[data-note-title]')
-          if (title) onNote(title)
-          else reveal()
+          const link = noteLinkTarget(event, 'a[data-note-title]', true)
+          if (link) onNote(link.title, link.section, linkPane(event))
+          else if (!(event.target instanceof Element && event.target.closest('a'))) reveal()
         })
         element.addEventListener('keydown', (event) => {
           if (event.key === 'Enter' && event.target === element) {
@@ -304,11 +338,175 @@
     }
   }
 
+  const alignments: readonly TableAlignment[] = [null, 'left', 'center', 'right']
+  const alignmentLabels = { left: 'izquierda', center: 'centro', right: 'derecha' }
+
+  class TableWidget extends WidgetType {
+    readonly table: MarkdownTable
+    readonly source: string
+    readonly readOnly: boolean
+    constructor(source: string, readOnly: boolean) {
+      super()
+      this.source = source
+      this.readOnly = readOnly
+      this.table = parseTable(source)
+    }
+
+    eq(other: TableWidget) {
+      return this.source === other.source && this.readOnly === other.readOnly
+    }
+
+    ignoreEvent() { return true }
+
+    toDOM(view: EditorView) {
+      const doc = view.dom.ownerDocument
+      const element = doc.createElement('div')
+      element.className = 'cm-table-editor'
+      const { header, rows } = this.table
+      const inputs: HTMLInputElement[][] = []
+      const current = () => element.isConnected && tableBlockAt(view.state, view.posAtDOM(element))
+      const change = (edit: (table: MarkdownTable) => MarkdownTable) => {
+        if (!canEdit(view)) return
+        const block = current()
+        if (!block) return
+        const table = parseTable(block.source)
+        const next = edit(table)
+        if (next === table) return
+        const insert = formatTable(next).split('\n').map((line, index) =>
+          (index === 0 ? block.firstPrefix : block.continuationPrefix) + line).join('\n')
+        view.dispatch({ changes: { from: block.from, to: block.to, insert }, userEvent: 'input.table' })
+      }
+      function button(menu: HTMLElement, text: string, run: () => void, label?: string) {
+        const control = doc.createElement('button')
+        control.type = 'button'
+        control.textContent = text
+        if (label) control.setAttribute('aria-label', label)
+        control.addEventListener('click', run)
+        menu.append(control)
+        return control
+      }
+
+      if (!this.readOnly) {
+        const toolbar = doc.createElement('div')
+        toolbar.className = 'cm-table-controls'
+        button(toolbar, '+ Fila', () => change((table) => insertRow(table, table.rows.length)), 'Añadir fila')
+        button(toolbar, '+ Columna', () => change((table) => insertColumn(table, table.header.length)), 'Añadir columna')
+        button(toolbar, 'Markdown', () => {
+          const block = current()
+          if (!block || !canEdit(view)) return
+          view.dispatch({ selection: { anchor: block.from }, scrollIntoView: true })
+          view.focus()
+        })
+        element.append(toolbar)
+      }
+
+      const grid = doc.createElement('table')
+      grid.setAttribute('aria-label', 'Tabla Markdown')
+      const head = grid.createTHead()
+      const body = grid.createTBody()
+      for (let r = 0; r <= rows.length; r++) {
+        const row = (r === 0 ? head : body).insertRow()
+        inputs.push([])
+        for (let c = 0; c < header.length; c++) {
+          const cell = doc.createElement(r === 0 ? 'th' : 'td')
+          row.append(cell)
+          if (this.readOnly) continue
+          const input = doc.createElement('input')
+          const column = `columna ${c + 1}`
+          input.type = 'text'
+          input.setAttribute('aria-label', `${r === 0 ? 'Encabezado' : `Fila ${r}`}, ${column}`)
+          cell.append(input)
+          inputs[r].push(input)
+          const commit = () => {
+            if (input.value === input.defaultValue) return
+            change((table) => setCell(table, r - 1, c, input.value))
+            input.value = input.defaultValue
+          }
+          input.addEventListener('blur', commit)
+          input.addEventListener('keydown', (event) => {
+            if (event.isComposing) return
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              input.value = input.defaultValue
+              return
+            }
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit()
+              inputs[r + 1]?.[c]?.focus()
+            } else if (event.key === 'Tab') {
+              const target = event.shiftKey
+                ? inputs[r][c - 1] ?? inputs[r - 1]?.at(-1)
+                : inputs[r][c + 1] ?? inputs[r + 1]?.[0]
+              if (!target) return
+              event.preventDefault()
+              commit()
+              target.focus()
+            }
+          })
+          if (r === 0) {
+            cell.scope = 'col'
+            const controls = doc.createElement('div')
+            controls.className = 'cm-table-controls'
+            const align = button(controls, '', () => change((table) => {
+              const next = (alignments.indexOf(table.align[c]) + 1) % alignments.length
+              return setAlign(table, c, alignments[next])
+            }))
+            align.className = 'cm-table-align'
+            button(controls, '−', () => change((table) => deleteColumn(table, c)), `Quitar ${column}`).disabled = header.length === 1
+            cell.append(controls)
+          }
+        }
+        if (!this.readOnly && rows.length) {
+          const controls = row.insertCell()
+          controls.className = 'cm-table-controls-cell'
+          if (r > 0) button(controls, '−', () => change((table) => deleteRow(table, r - 1)), `Quitar fila ${r}`)
+        }
+      }
+      element.append(grid)
+      this.syncGrid(element)
+      return element
+    }
+
+    updateDOM(element: HTMLElement, _view: EditorView, previous: TableWidget) {
+      if (this.readOnly !== previous.readOnly || this.table.header.length !== previous.table.header.length ||
+        this.table.rows.length !== previous.table.rows.length) return false
+      // Keep input (and toolbar) focus during same-shape edits, including blur before a toolbar click.
+      this.syncGrid(element)
+      return true
+    }
+
+    private syncGrid(element: HTMLElement) {
+      const grid = element.querySelector('table')!
+      const { header, rows, align } = this.table
+      for (const [r, row] of [header, ...rows].entries()) {
+        for (const [c, text] of row.entries()) {
+          const cell = grid.rows[r].cells[c]
+          cell.style.textAlign = align[c] ?? ''
+          if (this.readOnly) cell.textContent = text
+          else {
+            const input = cell.querySelector('input')!
+            if (input.defaultValue !== text) input.value = input.defaultValue = text
+            else if (input !== input.ownerDocument.activeElement) input.value = text
+            input.style.textAlign = align[c] ?? ''
+          }
+        }
+      }
+      if (!this.readOnly) element.querySelectorAll('.cm-table-align').forEach((button, col) => {
+        const value = align[col]
+        const label = value ? alignmentLabels[value] : 'predeterminada'
+        button.textContent = label
+        button.setAttribute('aria-label', `Cambiar alineación de columna ${col + 1}: ${label}`)
+      })
+    }
+  }
+
   function blockDecorations(state: EditorState) {
     const [render] = state.facet(blockRenderer)
     return Decoration.set(collectBlocks(state).map((block) => {
-      const widget = new BlockWidget(block, render)
-      return block.kind === 'image'
+      const table = block.kind === 'table' && tableBlockAt(state, block.from)
+      const widget = table ? new TableWidget(table.source, state.readOnly) : new BlockWidget(block, render)
+      return block.from === block.to
         ? Decoration.widget({ widget, block: true, side: 1 }).range(block.from)
         : Decoration.replace({ widget, block: true, inclusive: false }).range(block.from, block.to)
     }), true)
@@ -319,7 +517,8 @@
     update(previous, transaction) {
       const { startState, state } = transaction
       return transaction.docChanged || !startState.selection.eq(state.selection) ||
-        syntaxTree(startState) !== syntaxTree(state) || startState.facet(blockRenderer)[0] !== state.facet(blockRenderer)[0]
+        syntaxTree(startState) !== syntaxTree(state) || startState.readOnly !== state.readOnly ||
+        startState.facet(blockRenderer)[0] !== state.facet(blockRenderer)[0]
         ? blockDecorations(state) : previous
     },
     provide: (field) => EditorView.decorations.from(field),
@@ -336,7 +535,11 @@
       ...headings.map(({ from, level }) => headingLines[level - 1].range(from)),
       ...rules.map(({ from }) => ruleLine.range(from)),
       ...tasks.map(({ from, to, checked }) => Decoration.replace({ widget: new TaskWidget(checked, view.state.readOnly) }).range(from, to)),
-      ...wikiLinks.map(({ from, to, title }) => Decoration.mark({ class: 'cm-live-wiki', attributes: { 'data-note-title': title } }).range(from, to)),
+      ...wikiLinks.map(({ from, to, title, section }) => {
+        const attributes: Record<string, string> = { 'data-note-title': title }
+        if (section) attributes['data-note-section'] = section
+        return Decoration.mark({ class: 'cm-live-wiki', attributes }).range(from, to)
+      }),
     ], true)
   }
 
@@ -351,25 +554,29 @@
     }
   }, { decorations: (plugin) => plugin.decorations })
 
-  function noteLinkTarget(event: MouseEvent, selector: string) {
-    if (event.button !== 0 || !(event.metaKey || event.ctrlKey) || !(event.target instanceof Element)) return
-    return event.target.closest<HTMLElement>(selector)?.dataset.noteTitle
+  function noteLinkTarget(event: MouseEvent, selector: string, allowEmbedHeader = false): NoteTarget | undefined {
+    if (event.button !== 0 || !(event.target instanceof Element)) return
+    const link = event.target.closest<HTMLElement>(selector)
+    if (!link || !(event.metaKey || event.ctrlKey || (allowEmbedHeader && link.classList.contains('note-embed-header')))) return
+    const { noteTitle, noteSection } = link.dataset
+    if (noteTitle !== undefined) return { title: noteTitle, section: noteSection }
   }
 
   const liveLinkEvents = EditorView.domEventHandlers({
     mousedown: (event) => Boolean(noteLinkTarget(event, '.cm-live-wiki')),
     click(event) {
-      const title = noteLinkTarget(event, '.cm-live-wiki')
-      if (!title) return false
-      onNote(title)
+      const link = noteLinkTarget(event, '.cm-live-wiki')
+      if (!link) return false
+      onNote(link.title, link.section, linkPane(event))
       return true
     },
   })
-  const liveMarkdown = markdown({ base: markdownLanguage })
-  function liveExtensions(known: ReadonlySet<string>, root: string, folder: string) {
-    return [liveMarkdown, blockRenderer.of((source) => renderNoteMarkdown(source, known, root, folder)), liveBlocks, liveInline, liveLinkEvents]
+  const liveMarkdown = markdown({ base: markdownLanguage, codeLanguages: findCodeLanguage })
+  function liveExtensions(known: ReadonlySet<string>, root: string, folder: string, title: string, _grammars: number, _embeds: number) {
+    return [liveMarkdown, blockRenderer.of((source) => renderNoteMarkdown(source, known, root, folder, title)), liveBlocks, liveInline, liveLinkEvents]
   }
-  const modeExtensions = $derived(liveExtensions(titles, vaultRoot, noteFolder))
+  // A new renderer redraws the blocks after a code grammar or an embed loads.
+  const modeExtensions = $derived(liveExtensions(titles, vaultRoot, noteFolder, noteTitle, $highlightVersion, $embedVersion))
 
   const noteHighlight = HighlightStyle.define([
     { tag: t.heading1, color: 'var(--note-h1)' },
@@ -401,6 +608,14 @@
     },
     '& .cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--bg-active)', color: 'var(--text)' },
     '.cm-completionDetail': { color: 'var(--text-muted)' },
+    '.cm-gutters': { backgroundColor: 'var(--bg)', border: 'none', color: 'var(--text-muted)' },
+    '.cm-foldGutter .cm-gutterElement': { padding: '0 0.3rem 0 0', cursor: 'pointer', opacity: '0', transition: 'opacity 120ms' },
+    '&:hover .cm-foldGutter .cm-gutterElement, .cm-foldGutter .cm-gutterElement:has(.cm-note-fold-closed)': { opacity: '1' },
+    '.cm-note-fold-marker:hover': { color: 'var(--text)' },
+    '.cm-note-fold': {
+      margin: '0 0.3rem', padding: '0 0.35rem', borderRadius: '4px', cursor: 'pointer',
+      color: 'var(--text-muted)', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border)',
+    },
   }, { dark: true })
 
   onMount(() => {
@@ -410,9 +625,17 @@
       extensions: [
         minimalSetup,
         editorMode.of(modeExtensions),
+        noteFolding(),
         autocompletion({ override: [source], activateOnTyping: true, defaultKeymap: false }),
-        Prec.highest(keymap.of([...completionKeymap, { key: 'Tab', run: acceptCompletion }])),
+        Prec.highest(keymap.of([
+          ...completionKeymap,
+          { key: 'Tab', run: acceptCompletion },
+          { key: 'Tab', run: (editor) => listCommand(editor, indentListItems) },
+          { key: 'Shift-Tab', run: (editor) => listCommand(editor, outdentListItems) },
+        ])),
         syntaxHighlighting(noteHighlight),
+        // tok-* classes color code tokens the same way as rendered code blocks (app.css).
+        syntaxHighlighting(classHighlighter),
         theme,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': 'Contenido de la nota' }),
@@ -460,7 +683,8 @@
     const request = focusLine
     if (!view || !request) return
     const line = Math.min(Math.max(1, request.line), view.state.doc.lines)
-    view.dispatch({ selection: { anchor: view.state.doc.line(line).from }, scrollIntoView: true })
+    const anchor = view.state.doc.line(line).from
+    view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
     view.focus()
     onFocusedLine?.(request.nonce)
   })

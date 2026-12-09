@@ -1,4 +1,4 @@
-use crate::{atomic, daily::daily_location, parser, trash};
+use crate::{atomic, daily::daily_location, parser, pins, trash};
 use chrono::{Local, NaiveDate, NaiveDateTime};
 use std::fmt;
 use std::fs;
@@ -362,7 +362,9 @@ impl Vault {
     /// Moves a note to trash, returning the original note and its trash path.
     pub fn delete_at(&self, title: &str, today: NaiveDate) -> Result<(NoteFile, String), Error> {
         let file = self.resolve(title)?;
+        let update_pins = pins::prepare_retarget(self, &file.title, None)?;
         let destination = trash::move_to_trash(self, &file, today)?;
+        update_pins()?;
         Ok((file, destination))
     }
 
@@ -462,7 +464,9 @@ impl Vault {
                 rewrites.push((title, rel, rewritten));
             }
         }
+        let update_pins = pins::prepare_retarget(self, &file.title, Some(new))?;
         self.move_file(&file.path, &renamed)?;
+        update_pins()?;
         for (title, rel, content) in rewrites {
             self.write_file(title, rel, &content)?;
         }

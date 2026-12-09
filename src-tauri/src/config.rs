@@ -19,6 +19,10 @@ pub fn index_dir(base: Option<&Path>) -> io::Result<PathBuf> {
     app_dir(base, dirs::data_dir)
 }
 
+pub(crate) fn backup_dir() -> io::Result<PathBuf> {
+    app_dir(None, dirs::data_dir).map(|dir| dir.join("backups"))
+}
+
 fn app_dir(base: Option<&Path>, default: fn() -> Option<PathBuf>) -> io::Result<PathBuf> {
     base.map(Path::to_owned)
         .or_else(default)

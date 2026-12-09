@@ -8,6 +8,12 @@ export type MenuEntry = {
   danger?: boolean
 } | null
 
+export function pinMenuEntry(
+  title: string, pinned: boolean, setPinned: (title: string, pinned: boolean) => void,
+): NonNullable<MenuEntry> {
+  return { label: pinned ? 'Desfijar' : 'Fijar', run: () => setPinned(title, !pinned) }
+}
+
 export function menuPosition(point: Point, menu: Size, viewport: Size): Point {
   const inset = 8
   const clamp = (value: number, size: number, available: number) =>

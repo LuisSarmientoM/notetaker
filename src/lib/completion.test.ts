@@ -7,9 +7,16 @@ describe('completionTrigger', () => {
     ['Texto [[Mi nota]] después', 15, 8, 'Mi nota'],
     ['[[outer [[inner', 15, 10, 'inner'],
     ['[[old]] y [[new', 15, 12, 'new'],
-    ['[[a #tag', 8, 2, 'a #tag'],
   ])('finds the nearest open link in %j', (line, column, from, query) => {
     expect(completionTrigger(line, column)).toEqual({ kind: 'link', from, query })
+  })
+
+  it.each([
+    ['[[Nota#', { kind: 'section', title: 'Nota', from: 7, query: '' }],
+    ['![[ Nota #Se', { kind: 'section', title: 'Nota', from: 10, query: 'Se' }],
+    ['[[#Aquí', { kind: 'section', title: '', from: 3, query: 'Aquí' }],
+  ])('completes sections in %j', (line, trigger) => {
+    expect(completionTrigger(line, line.length)).toEqual(trigger)
   })
 
   it.each([

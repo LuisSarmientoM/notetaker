@@ -10,7 +10,6 @@ export type ActiveNote = {
   savedContent: string
 }
 
-export const activeNote = writable<ActiveNote | null>(null)
 export const notes = writable<NoteSummary[]>([])
 export const tags = writable<TagSummary[]>([])
 
