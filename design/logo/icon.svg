@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#12262e"/><stop offset="1" stop-color="#08161c"/></linearGradient><mask id="cut"><rect width="1024" height="1024" fill="#fff"/><path transform="rotate(45 690 640)" d="M642 450h96v260l-48 84-48-84z" fill="#000" stroke="#000" stroke-width="120" stroke-linejoin="round"/></mask></defs>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#bg)"/>
+  <rect x="102" y="102" width="820" height="820" rx="182" fill="none" stroke="#35c98b" stroke-opacity=".14" stroke-width="4"/>
+  <g mask="url(#cut)" fill="none" stroke="#e8f1f2" stroke-width="48" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="292" y="300" width="370" height="450" rx="64"/>
+    <path d="M386 248v100M477 248v100M568 248v100"/>
+    <path d="M382 450h190M382 540h120M382 630h70"/>
+  </g>
+  <g transform="rotate(45 690 640)">
+    <path d="M642 450h96v260l-48 84-48-84z" fill="none" stroke="#35c98b" stroke-width="44" stroke-linejoin="round"/>
+    <path d="M642 520h96" stroke="#35c98b" stroke-width="44"/>
+  </g>
+</svg>

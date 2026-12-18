@@ -1,3 +1,5 @@
+<p align="center"><img src="design/logo/icon.svg" width="128" alt="sarmu notes icon"></p>
+
 # sarmu notes
 
 A minimal desktop app for Markdown notes, plus a `sarmu-notes` CLI so local AI agents can read and write the same notes.
