@@ -822,7 +822,7 @@
 {#if loading || vault === null}
   <main class="welcome">
     <div>
-      <h1>Notetaker</h1>
+      <h1>sarmu notes</h1>
       {#if loading}
         <p>Cargando…</p>
       {:else}

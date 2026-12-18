@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Notetaker",
+  "productName": "sarmu notes",
   "version": "0.1.0",
   "identifier": "dev.luis.notetaker",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Notetaker",
+        "title": "sarmu notes",
         "width": 1100,
         "height": 720
       }

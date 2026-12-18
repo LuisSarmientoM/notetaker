@@ -146,7 +146,7 @@
 
 <aside id="notes-sidebar" aria-label="Notas" hidden={collapsed}>
   <header>
-    <strong>Notetaker</strong>
+    <strong>sarmu notes</strong>
     <ActionsMenu {modifier} {collapsed} {onNew} {onDaily} {onTemplate} {onSearch} {onTasks} {onReminders} {onBackup} />
   </header>
   <div class="views" role="tablist" aria-label="Vista del panel">

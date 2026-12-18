@@ -4,7 +4,7 @@
 
 | Area | Decision |
 |---|---|
-| App name / identifier | `Notetaker` / `dev.luis.notetaker` (`productName` and `identifier` in `tauri.conf.json`; config and index live under `~/Library/Application Support/dev.luis.notetaker/` on macOS) |
+| App name / identifier | `sarmu notes` / `dev.luis.notetaker` (`productName` and `identifier` in `tauri.conf.json`; config and index live under `~/Library/Application Support/dev.luis.notetaker/` on macOS) |
 | App shell | Tauri 2 (Rust backend + web frontend) |
 | Frontend | Svelte 5 + TypeScript + Vite |
 | Editor | CodeMirror 6 (markdown mode) |

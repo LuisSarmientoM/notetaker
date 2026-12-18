@@ -1,4 +1,4 @@
-# Notetaker
+# sarmu notes
 
 A minimal desktop app for Markdown notes, plus a `notes` CLI so local AI agents can read and write the same notes.
 

@@ -1,4 +1,4 @@
-//! `notes`: agent CLI over the Notetaker vault (PLAN section 9).
+//! `notes`: agent CLI over the sarmu notes vault (PLAN section 9).
 //!
 //! Note content is read from stdin. File changes go through `vault` and update
 //! the index. `delete` moves a note to the hidden `.papelera/` folder; each
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "notes", version, about = "Read and write the Notetaker vault")]
+#[command(name = "notes", version, about = "Read and write the sarmu notes vault")]
 struct Cli {
     /// Vault folder (overrides NOTES_VAULT and the app's saved vault)
     #[arg(long, global = true, value_name = "PATH")]
