@@ -16,8 +16,8 @@ name = "notetaker"
 path = "src/main.rs"
 
 [[bin]]
-name = "notes"
-path = "src/bin/notes.rs"
+name = "sarmu-notes"
+path = "src/bin/sarmu-notes.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -132,7 +132,7 @@ fn notes_backup_prints_the_created_archive_path() {
     let f = Fixture::new();
     write(&f.vault.join("note.md"), b"# Note\n");
     let home = tempdir().unwrap();
-    let output = Command::cargo_bin("notes").unwrap()
+    let output = Command::cargo_bin("sarmu-notes").unwrap()
         .env("HOME", home.path())
         .env("XDG_DATA_HOME", home.path())
         .arg("--vault").arg(&f.vault).arg("backup")

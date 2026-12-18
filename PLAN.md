@@ -13,7 +13,7 @@
 | Index | SQLite + FTS5 (`rusqlite` with feature `bundled`), derived and rebuildable |
 | External changes | `notify` crate (debounced) |
 | Folder picker | `tauri-plugin-dialog` |
-| Agent access | `notes` CLI (`clap` derive), second binary in `src-tauri`, reusing the same modules |
+| Agent access | `sarmu-notes` CLI (`clap` derive), second binary in `src-tauri`, reusing the same modules |
 | Agent instructions | A skill file (`skills/notes/SKILL.md`) that tells local agents how to use the CLI |
 
 ## 2. Domain rules
@@ -214,9 +214,9 @@ Contrast rules (WCAG AA, 4.5:1 for text):
 - ✅ Integration tests (`assert_cmd` + `tempfile`, always with `--vault <tempdir>`) cover every command, its exit code and its stdout/stderr, as listed in section 9.
 - ✅ A rejected `create` leaves the existing file byte-identical.
 - ✅ A note created with the CLI while the app is open appears in the app in under 1 s.
-- ✅ `cargo install --path src-tauri --bin notes` puts `notes` on the `PATH`, and `npm run tauri dev` still launches the app.
+- ✅ `cargo install --path src-tauri --bin sarmu-notes` puts `sarmu-notes` on the `PATH`, and `npm run tauri dev` still launches the app.
 
-## 9. Agent CLI (`notes`)
+## 9. Agent CLI (`sarmu-notes`)
 
 ### Build
 
@@ -237,12 +237,12 @@ Note content is always read from **stdin** (UTF-8), never from arguments, so age
 
 | Command | Behavior | stdout |
 |---|---|---|
-| `notes create <title>` | Creates the note with stdin as content. Error if the title exists or is invalid. | `created: <title>` |
-| `notes append <title>` | Appends stdin to the note, separated by one blank line (`\n\n`) from the existing content (trailing newlines of the existing content are trimmed first). Creates the note if it does not exist. | `appended: <title>` or `created: <title>` |
-| `notes read <title>` | Prints the note content exactly. Error if it does not exist. | the content |
-| `notes search <query>` | Runs the startup scan (section 6, step 1) first so the index is current even if the app is closed, then searches. | one line per result: `<title>\t<snippet>` |
-| `notes backlinks <title>` | Notes that reference `[[title]]`. | one title per line |
-| `notes tags` | All tags with their count, ordered by count desc. | one line per tag: `<tag>\t<count>` |
+| `sarmu-notes create <title>` | Creates the note with stdin as content. Error if the title exists or is invalid. | `created: <title>` |
+| `sarmu-notes append <title>` | Appends stdin to the note, separated by one blank line (`\n\n`) from the existing content (trailing newlines of the existing content are trimmed first). Creates the note if it does not exist. | `appended: <title>` or `created: <title>` |
+| `sarmu-notes read <title>` | Prints the note content exactly. Error if it does not exist. | the content |
+| `sarmu-notes search <query>` | Runs the startup scan (section 6, step 1) first so the index is current even if the app is closed, then searches. | one line per result: `<title>\t<snippet>` |
+| `sarmu-notes backlinks <title>` | Notes that reference `[[title]]`. | one title per line |
+| `sarmu-notes tags` | All tags with their count, ordered by count desc. | one line per tag: `<tag>\t<count>` |
 
 - Empty stdin for `create` or `append` → stderr `error: empty content`, exit 1, nothing written.
 - Title errors reuse the messages from `vault.rs` (F1), printed as `error: <message>` on stderr, exit 1.
@@ -256,26 +256,26 @@ Create the file with exactly this content:
 ````markdown
 ---
 name: notes
-description: Save and look up information in the user's local notes vault with the `notes` CLI. Trigger: the user asks to save, record, note down or remember something in their notes, or asks what their notes say about a topic.
+description: Save and look up information in the user's local notes vault with the `sarmu-notes` CLI. Trigger: the user asks to save, record, note down or remember something in their notes, or asks what their notes say about a topic.
 ---
 
 # Notes vault
 
-The user's notes are Markdown files managed by the `notes` CLI. Use only this CLI; never edit the vault files directly.
+The user's notes are Markdown files managed by the `sarmu-notes` CLI. Use only this CLI; never edit the vault files directly.
 
 ## Before writing
 
-1. Run `notes search "<topic>"` to find an existing note on the same topic.
-2. Run `notes tags` and reuse existing tags instead of inventing new ones.
+1. Run `sarmu-notes search "<topic>"` to find an existing note on the same topic.
+2. Run `sarmu-notes tags` and reuse existing tags instead of inventing new ones.
 
 ## Writing
 
-- Existing note on the topic → `notes append "<title>"`.
-- No existing note → `notes create "<title>"`.
+- Existing note on the topic → `sarmu-notes append "<title>"`.
+- No existing note → `sarmu-notes create "<title>"`.
 - Always pass the content through stdin with a quoted heredoc:
 
   ```bash
-  notes append "Title" <<'EOF'
+  sarmu-notes append "Title" <<'EOF'
   content
   EOF
   ```
@@ -286,8 +286,8 @@ The user's notes are Markdown files managed by the `notes` CLI. Use only this CL
 
 ## Reading
 
-- `notes read "<title>"` prints a note.
-- `notes backlinks "<title>"` lists notes that link to it.
+- `sarmu-notes read "<title>"` prints a note.
+- `sarmu-notes backlinks "<title>"` lists notes that link to it.
 
 ## Errors
 

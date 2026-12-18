@@ -1,6 +1,6 @@
 # sarmu notes
 
-A minimal desktop app for Markdown notes, plus a `notes` CLI so local AI agents can read and write the same notes.
+A minimal desktop app for Markdown notes, plus a `sarmu-notes` CLI so local AI agents can read and write the same notes.
 
 Notes are plain `.md` files in a folder you choose (the vault). The files are the source of truth; a SQLite index is only a cache and is rebuilt when needed. The interface is in Spanish.
 
@@ -51,45 +51,45 @@ To build an installable app:
 npm run tauri build
 ```
 
-## The `notes` CLI
+## The `sarmu-notes` CLI
 
 The CLI picks the vault from `--vault <path>`, then the `NOTES_VAULT` environment variable, then the folder you chose in the app. Install it with:
 
 ```bash
-cargo install --path src-tauri --bin notes
+cargo install --path src-tauri --bin sarmu-notes
 ```
 
 | Command | What it does |
 |---|---|
-| `notes create "<title>" [--folder F] [--template T]` | Create a note with stdin as content |
-| `notes append "<title>" [--folder F]` | Append stdin to a note, creating it if missing |
-| `notes read "<title>"` | Print a note |
-| `notes search "<query>"` | Search; prints `<title>\t<snippet>` per result |
-| `notes backlinks "<title>"` | Notes that link to it |
-| `notes tags` | Tags with their counts |
-| `notes move "<title>" "<folder>"` | Move a note (`""` is the vault root) |
-| `notes delete "<title>"` | Move a note to the trash |
-| `notes backup` | Create a compressed vault backup immediately and print its absolute path |
-| `notes daily` / `notes daily append` | Print today's daily-note title / append stdin to it |
-| `notes tasks "<query>"` / `notes done "<title>" <line>` | List tasks / check one |
-| `notes pin "<title>"` / `notes unpin "<title>"` / `notes pins` | Pin or unpin a note in the app sidebar / list pinned notes |
-| `notes tui` | Browse, search and read notes in the terminal (read-only) |
+| `sarmu-notes create "<title>" [--folder F] [--template T]` | Create a note with stdin as content |
+| `sarmu-notes append "<title>" [--folder F]` | Append stdin to a note, creating it if missing |
+| `sarmu-notes read "<title>"` | Print a note |
+| `sarmu-notes search "<query>"` | Search; prints `<title>\t<snippet>` per result |
+| `sarmu-notes backlinks "<title>"` | Notes that link to it |
+| `sarmu-notes tags` | Tags with their counts |
+| `sarmu-notes move "<title>" "<folder>"` | Move a note (`""` is the vault root) |
+| `sarmu-notes delete "<title>"` | Move a note to the trash |
+| `sarmu-notes backup` | Create a compressed vault backup immediately and print its absolute path |
+| `sarmu-notes daily` / `sarmu-notes daily append` | Print today's daily-note title / append stdin to it |
+| `sarmu-notes tasks "<query>"` / `sarmu-notes done "<title>" <line>` | List tasks / check one |
+| `sarmu-notes pin "<title>"` / `sarmu-notes unpin "<title>"` / `sarmu-notes pins` | Pin or unpin a note in the app sidebar / list pinned notes |
+| `sarmu-notes tui` | Browse, search and read notes in the terminal (read-only) |
 
 Content is always read from stdin:
 
 ```bash
-notes append "Ideas" <<'EOF'
+sarmu-notes append "Ideas" <<'EOF'
 - Try the new search filters #notetaker
 EOF
 ```
 
-`notes backup` uses the same app data `backups/` directory and retention as the desktop app. The filename is `<vault-name>-<path-hash>-<YYYY-MM-DD_HHMMSS.mmm>.tar.gz` (UTC); an existing archive is never overwritten; the 8-digit hash of the vault's full path keeps vaults with the same folder name apart.
+`sarmu-notes backup` uses the same app data `backups/` directory and retention as the desktop app. The filename is `<vault-name>-<path-hash>-<YYYY-MM-DD_HHMMSS.mmm>.tar.gz` (UTC); an existing archive is never overwritten; the 8-digit hash of the vault's full path keeps vaults with the same folder name apart.
 
 Errors are printed as `error: ...` on stderr with exit code 1. Notes written by the CLI are marked `source: agent`.
 
 ### Terminal UI
 
-`notes tui` opens a read-only browser: the note list on the left and the selected note on the right, with Markdown styled (headings, lists, tasks, quotes, code, links, `[[wikilinks]]` and `#tags`) and frontmatter hidden. It needs an interactive terminal.
+`sarmu-notes tui` opens a read-only browser: the note list on the left and the selected note on the right, with Markdown styled (headings, lists, tasks, quotes, code, links, `[[wikilinks]]` and `#tags`) and frontmatter hidden. It needs an interactive terminal.
 
 | Key | Action |
 |---|---|
@@ -97,7 +97,7 @@ Errors are printed as `error: ...` on stderr with exit code 1. Notes written by 
 | `g` / `G` | First / last note, or top / bottom of the note |
 | `Enter`, `l` | Focus the note to scroll it; `Esc` or `h` goes back |
 | `Space` / `b` | Page down / up in the note |
-| `/` | Search with the same filters as `notes search`; `Enter` applies, `Esc` cancels |
+| `/` | Search with the same filters as `sarmu-notes search`; `Enter` applies, `Esc` cancels |
 | `Esc` | Clear the search and list every note again |
 | `d` | Jump to today's daily note |
 | `q`, `Ctrl+C` | Quit |

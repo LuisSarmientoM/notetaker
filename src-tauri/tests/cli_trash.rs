@@ -18,7 +18,7 @@ impl Env {
     }
 
     fn cmd(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::cargo_bin("notes").unwrap();
+        let mut cmd = Command::cargo_bin("sarmu-notes").unwrap();
         cmd.env("HOME", self.home.path()).env("XDG_DATA_HOME", self.home.path())
             .env_remove("NOTES_VAULT").arg("--vault").arg(self.vault.path()).args(args);
         cmd

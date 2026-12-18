@@ -100,7 +100,7 @@ fn cli_manages_pins_in_order_and_rejects_missing_titles() {
     vault.create("Zeta", "z").unwrap();
     vault.create("Alfa", "a").unwrap();
     let cmd = |args: &[&str]| {
-        let mut cmd = Command::cargo_bin("notes").unwrap();
+        let mut cmd = Command::cargo_bin("sarmu-notes").unwrap();
         cmd.env("HOME", home.path()).env("XDG_DATA_HOME", home.path())
             .env_remove("NOTES_VAULT").arg("--vault").arg(dir.path()).args(args);
         cmd.assert()

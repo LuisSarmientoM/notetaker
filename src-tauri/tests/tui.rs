@@ -1,4 +1,4 @@
-//! Read-only terminal UI (`notes tui`): navigation, search and preview, driven
+//! Read-only terminal UI (`sarmu-notes tui`): navigation, search and preview, driven
 //! through key events and rendered into an in-memory terminal.
 
 use notetaker_lib::index::Index;

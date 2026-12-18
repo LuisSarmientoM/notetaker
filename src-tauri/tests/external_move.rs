@@ -1,4 +1,4 @@
-//! A note moved by another process (the `notes` CLI) must reach the app,
+//! A note moved by another process (the `sarmu-notes` CLI) must reach the app,
 //! even though the CLI already updated the shared index and a rename keeps
 //! the file's mtime and size.
 

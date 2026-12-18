@@ -1,6 +1,6 @@
 //! Markdown task lines (`- [ ] text` / `- [x] text`) outside frontmatter and
 //! fenced code. Line numbers are 1-based: `line` counts from the top of the
-//! file (what `notes read` prints) and `body_line` from the top of the body
+//! file (what `sarmu-notes read` prints) and `body_line` from the top of the body
 //! (what the editor shows).
 
 use crate::vault::{Error, NoteFile, Vault};

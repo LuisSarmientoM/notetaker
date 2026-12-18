@@ -1,4 +1,4 @@
-//! Markdown rendering for the `notes tui` preview.
+//! Markdown rendering for the `sarmu-notes tui` preview.
 
 use notetaker_lib::tui::markdown::render;
 use ratatui::style::Modifier;

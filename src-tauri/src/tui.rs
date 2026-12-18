@@ -1,4 +1,4 @@
-//! Read-only terminal UI for `notes tui`: browse, search and read notes.
+//! Read-only terminal UI for `sarmu-notes tui`: browse, search and read notes.
 //!
 //! `App` holds the state and reacts to key events without touching the
 //! terminal, so tests drive it directly and render into a `TestBackend`.

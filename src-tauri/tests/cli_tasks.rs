@@ -1,4 +1,4 @@
-//! CLI tests for `notes tasks` and `notes done`.
+//! CLI tests for `sarmu-notes tasks` and `sarmu-notes done`.
 
 use assert_cmd::Command;
 use std::fs;
@@ -19,7 +19,7 @@ impl Env {
     }
 
     fn cmd(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::cargo_bin("notes").unwrap();
+        let mut cmd = Command::cargo_bin("sarmu-notes").unwrap();
         cmd.env("HOME", self.home.path()).env_remove("NOTES_VAULT")
             .arg("--vault").arg(self.vault.path()).args(args);
         cmd

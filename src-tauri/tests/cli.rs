@@ -1,4 +1,4 @@
-//! Integration tests for the `notes` agent CLI (PLAN section 9).
+//! Integration tests for the `sarmu-notes` agent CLI (PLAN section 9).
 //!
 //! Every test passes `--vault <tempdir>` and points `HOME` at a temporary
 //! directory, so the index and config never touch the user's real data.
@@ -20,7 +20,7 @@ impl Env {
     }
 
     fn bare(&self) -> Command {
-        let mut cmd = Command::cargo_bin("notes").unwrap();
+        let mut cmd = Command::cargo_bin("sarmu-notes").unwrap();
         cmd.env("HOME", self.home.path()).env_remove("NOTES_VAULT");
         cmd
     }
@@ -386,7 +386,7 @@ fn tui_refuses_to_start_without_an_interactive_terminal() {
     let env = Env::new();
     write(&env.file("A"), "a");
     env.cmd(&["tui"]).assert()
-        .code(1).stdout("").stderr("error: notes tui needs an interactive terminal\n");
+        .code(1).stdout("").stderr("error: sarmu-notes tui needs an interactive terminal\n");
     assert_eq!(fs::read_to_string(env.file("A")).unwrap(), "a");
 }
 
@@ -395,4 +395,14 @@ fn help_lists_the_tui_command() {
     let env = Env::new();
     env.bare().arg("--help").assert().code(0)
         .stdout(predicate::str::contains("tui").and(predicate::str::contains("Browse, search and read notes")));
+}
+
+#[test]
+fn help_names_the_sarmu_notes_command() {
+    let env = Env::new();
+    let output = env.bare().arg("--help").output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.starts_with("Read and write the sarmu notes vault\n"), "{help}");
+    assert!(help.contains("Usage: sarmu-notes "), "{help}");
 }

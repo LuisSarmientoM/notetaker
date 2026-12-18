@@ -1,4 +1,4 @@
-//! `notes`: agent CLI over the sarmu notes vault (PLAN section 9).
+//! `sarmu-notes`: agent CLI over the sarmu notes vault (PLAN section 9).
 //!
 //! Note content is read from stdin. File changes go through `vault` and update
 //! the index. `delete` moves a note to the hidden `.papelera/` folder; each
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "notes", version, about = "Read and write the sarmu notes vault")]
+#[command(name = "sarmu-notes", version, about = "Read and write the sarmu notes vault")]
 struct Cli {
     /// Vault folder (overrides NOTES_VAULT and the app's saved vault)
     #[arg(long, global = true, value_name = "PATH")]
@@ -160,7 +160,7 @@ fn open_index(vault: &vault::Vault) -> Result<Index, String> {
 fn run(cli: Cli) -> Result<(), String> {
     let interactive = io::IsTerminal::is_terminal(&io::stdout()) && io::IsTerminal::is_terminal(&io::stdin());
     if matches!(cli.command, Command::Tui) && !interactive {
-        return Err("notes tui needs an interactive terminal".to_owned());
+        return Err("sarmu-notes tui needs an interactive terminal".to_owned());
     }
     let vault = vault::Vault::new(resolve_vault(cli.vault)?);
     // Neither the backup nor the read-only TUI needs to modify the vault.
